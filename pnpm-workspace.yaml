@@ -1,0 +1,9 @@
+packages:
+  - "packages/*"
+  - "fixtures/*"
+
+allowBuilds:
+  electron: true
+  sharp: true
+  esbuild: true
+  "@trycua/cua-driver": true

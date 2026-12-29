@@ -1,0 +1,15 @@
+{
+  "name": "@deskqa/fixture-noteflow",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Real Electron test fixture app for deskqa",
+  "main": "main.js",
+  "scripts": {
+    "typecheck": "node --check main.js && node --check preload.js && node --check renderer.js",
+    "test": "node --check main.js && node --check preload.js && node --check renderer.js",
+    "build": "node --check main.js && node --check preload.js && node --check renderer.js"
+  },
+  "dependencies": {
+    "electron": "45.8.2"
+  }
+}

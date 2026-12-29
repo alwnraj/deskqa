@@ -1,0 +1,26 @@
+# Dependencies & virtual environments
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Build outputs
+dist/
+*.tsbuildinfo
+
+# Local QA runtime artifacts & caches
+.qa-runs/
+.qa-traces/
+.qa-cache/
+
+# Training splits, exports & adapter weights
+datasets/splits/
+datasets/live_traces.jsonl
+datasets/generated/
+artifacts/specialist-lora/
+
+# OS & logs
+.DS_Store
+*.log

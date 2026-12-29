@@ -1,0 +1,18 @@
+export {
+  createCliProgram,
+  resolveTrainingDir,
+  spawnUvPythonModule,
+  type ApproveHealFn,
+  type ApproveHealResult,
+  type CliDependencies,
+  type ExportTracesFn,
+  type ExportTracesOptions,
+  type ExportTracesResult,
+  type InspectTargetFn,
+  type InspectTargetOptions,
+  type RunSuiteFn,
+  type RunSuiteOptions,
+  type RunSuiteResult,
+  type UvRunnerOptions,
+  type VmProvider,
+} from "./bin.js";

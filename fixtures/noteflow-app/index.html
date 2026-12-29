@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';"
+    />
+    <title>NoteFlow</title>
+    <style>
+      :root {
+        --bg-app: #f8fafc;
+        --bg-sidebar: #f1f5f9;
+        --bg-surface: #ffffff;
+        --border-subtle: #cbd5e1;
+        --text-primary: #0f172a;
+        --text-secondary: #475569;
+        --accent: #2563eb;
+        --accent-hover: #1d4ed8;
+        --danger: #dc2626;
+        --danger-soft: #fef2f2;
+        --success: #15803d;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+        background: var(--bg-app);
+        color: var(--text-primary);
+      }
+
+      .app-shell {
+        display: flex;
+        height: 100vh;
+        width: 100vw;
+        overflow: hidden;
+      }
+
+      .sidebar {
+        width: 260px;
+        flex-shrink: 0;
+        background: var(--bg-sidebar);
+        border-right: 1px solid var(--border-subtle);
+        display: flex;
+        flex-direction: column;
+        padding: 18px 16px;
+        gap: 14px;
+      }
+
+      .sidebar-brand {
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+        color: var(--text-primary);
+      }
+
+      .sidebar-actions {
+        display: flex;
+        flex-direction: column;
+      }
+
+      .btn-primary {
+        width: 100%;
+        padding: 10px 14px;
+        border: 1px solid var(--accent);
+        border-radius: 8px;
+        background: var(--accent);
+        color: #ffffff;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        text-align: center;
+      }
+
+      .btn-primary:hover {
+        background: var(--accent-hover);
+      }
+
+      .btn-primary:focus-visible,
+      .btn-export:focus-visible,
+      .btn-danger:focus-visible,
+      .editor-textarea:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+
+      .mutated-layout {
+        margin-top: 80px;
+      }
+
+      .sidebar-section-label {
+        font-size: 11px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--text-secondary);
+        margin-top: 6px;
+      }
+
+      .note-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        overflow-y: auto;
+        flex: 1;
+      }
+
+      .note-item {
+        width: 100%;
+        text-align: left;
+        padding: 10px 12px;
+        border-radius: 8px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--text-primary);
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+
+      .note-item.active {
+        background: var(--bg-surface);
+        border-color: var(--border-subtle);
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+      }
+
+      .note-item-title {
+        font-size: 13px;
+        font-weight: 600;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .note-item-preview {
+        font-size: 12px;
+        color: var(--text-secondary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .workspace {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        background: var(--bg-surface);
+        min-width: 0;
+      }
+
+      .topbar {
+        height: 60px;
+        border-bottom: 1px solid var(--border-subtle);
+        padding: 0 24px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+
+      .doc-meta {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-width: 0;
+      }
+
+      .doc-heading {
+        margin: 0;
+        font-size: 17px;
+        font-weight: 600;
+        color: var(--text-primary);
+      }
+
+      .status-pill {
+        font-size: 12px;
+        font-weight: 500;
+        padding: 3px 10px;
+        border-radius: 999px;
+        background: #e2e8f0;
+        color: var(--text-secondary);
+      }
+
+      .status-pill.success {
+        background: #dcfce7;
+        color: var(--success);
+      }
+
+      .status-pill.error {
+        background: var(--danger-soft);
+        color: var(--danger);
+      }
+
+      .btn-export {
+        padding: 9px 16px;
+        border: 1px solid var(--border-subtle);
+        border-radius: 8px;
+        background: #0f172a;
+        color: #ffffff;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+
+      .btn-export:hover {
+        background: #1e293b;
+      }
+
+      .editor-container {
+        flex: 1;
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .editor-textarea {
+        flex: 1;
+        width: 100%;
+        border: 1px solid var(--border-subtle);
+        border-radius: 10px;
+        padding: 18px;
+        font-family: inherit;
+        font-size: 15px;
+        line-height: 1.6;
+        color: var(--text-primary);
+        background: var(--bg-surface);
+        resize: none;
+      }
+
+      .modal-backdrop[hidden] {
+        display: none;
+      }
+
+      .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.58);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 1000;
+        padding: 24px;
+      }
+
+      .modal-dialog {
+        width: 100%;
+        max-width: 440px;
+        background: #ffffff;
+        border: 2px solid var(--danger);
+        border-radius: 12px;
+        box-shadow: 0 24px 48px rgba(15, 23, 42, 0.28);
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .modal-header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .modal-badge {
+        width: 32px;
+        height: 32px;
+        border-radius: 999px;
+        background: var(--danger);
+        color: #ffffff;
+        font-weight: 800;
+        font-size: 18px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .modal-title {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 700;
+        color: var(--danger);
+      }
+
+      .modal-desc {
+        margin: 0;
+        font-size: 14px;
+        line-height: 1.5;
+        color: var(--text-secondary);
+      }
+
+      .modal-actions {
+        display: flex;
+        justify-content: flex-end;
+        margin-top: 6px;
+      }
+
+      .btn-danger {
+        padding: 8px 18px;
+        border: none;
+        border-radius: 8px;
+        background: var(--danger);
+        color: #ffffff;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Sidebar">
+        <div class="sidebar-brand">NoteFlow</div>
+        <div class="sidebar-actions">
+          <button
+            id="new-note-btn"
+            type="button"
+            class="btn-primary"
+            aria-label="New Note"
+          >
+            New Note
+          </button>
+        </div>
+        <div class="sidebar-section-label">Notes</div>
+        <ul id="note-list" class="note-list" aria-label="Notes"></ul>
+      </aside>
+
+      <main class="workspace">
+        <header class="topbar">
+          <div class="doc-meta">
+            <h1 id="active-note-title" class="doc-heading">Untitled Note 1</h1>
+            <span id="status-pill" class="status-pill" aria-live="polite">Ready</span>
+          </div>
+          <button
+            id="export-pdf-btn"
+            type="button"
+            class="btn-export"
+            aria-label="Export PDF"
+          >
+            Export PDF
+          </button>
+        </header>
+
+        <section class="editor-container">
+          <textarea
+            id="note-editor"
+            class="editor-textarea"
+            aria-label="Note Editor"
+            placeholder="Write your note here..."
+          ></textarea>
+        </section>
+      </main>
+    </div>
+
+    <div id="error-modal-backdrop" class="modal-backdrop" hidden>
+      <div
+        id="error-modal"
+        class="modal-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="error-modal-title"
+        aria-describedby="error-modal-desc"
+      >
+        <div class="modal-header">
+          <span class="modal-badge" aria-hidden="true">!</span>
+          <h2 id="error-modal-title" class="modal-title">Export Failed: Disk Error</h2>
+        </div>
+        <p id="error-modal-desc" class="modal-desc">
+          Unable to write q4-plan.pdf to disk. The export operation has been aborted.
+        </p>
+        <div class="modal-actions">
+          <button
+            id="error-modal-close"
+            type="button"
+            class="btn-danger"
+            aria-label="Dismiss Error"
+          >
+            Dismiss
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <script src="./renderer.js"></script>
+  </body>
+</html>
