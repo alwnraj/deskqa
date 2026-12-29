@@ -447,8 +447,11 @@ describe("normalizeRunMode & Spec/Cache/Trace Schemas", () => {
       suite: "sample-workflow",
       mode: "replay_strict",
       status: "passed",
+      exit_code: 0,
       duration_ms: 1200,
       llm_calls: 0,
+      vlm_base_url: null,
+      vlm_model: null,
       tiers_used: ["element_background"],
       steps: [{ id: "step-1", tier: "element_background", ok: true }],
       assertions: [{ id: "out-exists", type: "file_exists", ok: true, detail: "exists" }],
@@ -456,6 +459,65 @@ describe("normalizeRunMode & Spec/Cache/Trace Schemas", () => {
       patch_path: null,
     });
     expect(summary.llm_calls).toBe(0);
+    expect(summary.exit_code).toBe(0);
+    expect(summary.vlm_base_url).toBeNull();
+    expect(summary.vlm_model).toBeNull();
+
+    const vlmSummary = RunSummarySchema.parse({
+      run_id: "run-002",
+      suite: "sample-workflow",
+      mode: "replay_with_heal",
+      status: "failed",
+      exit_code: 1,
+      duration_ms: 1500,
+      llm_calls: 1,
+      vlm_base_url: "http://127.0.0.1:8088/v1",
+      vlm_model: "mlx-community/Qwen3.5-2B-4bit",
+      tiers_used: ["vlm_tier3"],
+      steps: [{ id: "step-1", tier: "vlm_tier3", ok: true }],
+      assertions: [{ id: "out-exists", type: "file_exists", ok: false, detail: "missing" }],
+      visual_bug: null,
+      patch_path: ".qa-runs/run-002/sample-workflow.patch.json",
+    });
+    expect(vlmSummary.exit_code).toBe(1);
+    expect(vlmSummary.vlm_base_url).toBe("http://127.0.0.1:8088/v1");
+    expect(vlmSummary.vlm_model).toBe("mlx-community/Qwen3.5-2B-4bit");
+
+    // Rejects omitted required fields or invalid exit_code
+    expect(() =>
+      RunSummarySchema.parse({
+        run_id: "run-003",
+        suite: "sample-workflow",
+        mode: "replay_strict",
+        status: "passed",
+        duration_ms: 100,
+        llm_calls: 0,
+        tiers_used: [],
+        steps: [],
+        assertions: [],
+        visual_bug: null,
+        patch_path: null,
+      })
+    ).toThrow();
+
+    expect(() =>
+      RunSummarySchema.parse({
+        run_id: "run-004",
+        suite: "sample-workflow",
+        mode: "replay_strict",
+        status: "failed",
+        exit_code: -1,
+        duration_ms: 100,
+        llm_calls: 0,
+        vlm_base_url: null,
+        vlm_model: null,
+        tiers_used: [],
+        steps: [],
+        assertions: [],
+        visual_bug: null,
+        patch_path: null,
+      })
+    ).toThrow();
 
     const trace = LiveTraceRecordSchema.parse({
       id: "live-run-001-step-1",

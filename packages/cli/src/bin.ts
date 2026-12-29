@@ -366,7 +366,10 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
               2,
             ),
           );
-          setExitCode(isPassingRunStatus(result.summary.status) ? 0 : 1);
+          setExitCode(
+            result.summary.exit_code ??
+              (isPassingRunStatus(result.summary.status) ? 0 : 1),
+          );
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           writeErr(`[deskqa discover] Error: ${message}`);
@@ -433,7 +436,10 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
               2,
             ),
           );
-          setExitCode(isPassingRunStatus(result.summary.status) ? 0 : 1);
+          setExitCode(
+            result.summary.exit_code ??
+              (isPassingRunStatus(result.summary.status) ? 0 : 1),
+          );
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           writeErr(`[deskqa run] Error: ${message}`);

@@ -1,19 +1,19 @@
 # DeskQA OOD Evaluation Report
 
-- **Generated:** 2026-12-28T19:25:26.779390+00:00
+- **Generated:** 2026-12-29T01:31:09.316243+00:00
 - **Split:** `test_ood` (14 samples)
 - **Base Model:** `mlx-community/Qwen3.5-2B-4bit`
-- **Specialist Adapter:** `/Users/AlwinRajkumar/Desktop/resume/deskqa/artifacts/specialist-lora`
+- **Specialist Adapter:** `artifacts/specialist-lora`
 
 ## Base vs. Specialist (OOD)
 
 | Metric | Base | Specialist | Delta |
 | --- | ---: | ---: | ---: |
-| Schema-Valid Rate | 21.4% | 78.6% | +57.1 pp |
+| Schema-Valid Rate | 35.7% | 71.4% | +35.7 pp |
 | Self-Heal Exact `ax_index` Acc (6) | 0.0% | 100.0% | +100.0 pp |
 | Self-Heal Mean Reward | 0.0167 | 1.0000 | +0.9833 |
-| Visual Bug `has_bug` Acc (8) | 12.5% | 62.5% | +50.0 pp |
-| Visual Bug Category Acc | 0.0% | 50.0% | +50.0 pp |
-| Visual Bug Mean Reward | 0.0638 | 0.5545 | +0.4907 |
-| Overall Mean Reward | 0.0436 | 0.7454 | +0.7018 |
-| Avg Latency (ms) | 6319.9 | 5473.5 | -846.5 ms |
+| Visual Bug `has_bug` Acc (8) | 37.5% | 50.0% | +12.5 pp |
+| Visual Bug Category Acc | 12.5% | 50.0% | +37.5 pp |
+| Visual Bug Mean Reward | 0.2187 | 0.5000 | +0.2813 |
+| Overall Mean Reward | 0.1321 | 0.7143 | +0.5822 |
+| Avg Latency (ms) | 6414.6 | 6551.0 | +136.4 ms |

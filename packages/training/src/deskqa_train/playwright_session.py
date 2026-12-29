@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any, Literal, Optional
+from typing import Any, Literal, Optional, Protocol, runtime_checkable
 
 from cua_bench.types import (
     ClickAction,
@@ -18,6 +18,13 @@ from cua_bench.types import (
     WindowSnapshot,
 )
 from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
+
+
+__all__ = [
+    "BrowserDesktopSession",
+    "PlaywrightDesktopSession",
+    "PrunedDomElement",
+]
 
 
 @dataclass(frozen=True)
@@ -141,8 +148,84 @@ _AX_WALKER_JS = r"""
 """
 
 
+@runtime_checkable
+class BrowserDesktopSession(Protocol):
+    """Protocol for headless browser/DOM sessions without native OS shell or app-registry APIs."""
+
+    @property
+    def page(self) -> Optional[Page]: ...
+
+    @property
+    def vnc_url(self) -> str: ...
+
+    async def __aenter__(self) -> BrowserDesktopSession: ...
+
+    async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None: ...
+
+    async def start(
+        self,
+        config: Any = None,
+        headless: Optional[bool] = None,
+    ) -> None: ...
+
+    async def serve_static(self, url_path: str, local_path: str) -> None: ...
+
+    async def launch_window(
+        self,
+        url: Optional[str] = None,
+        *,
+        html: Optional[str] = None,
+        folder: Optional[str] = None,
+        title: str = "Window",
+        x: Optional[int] = None,
+        y: Optional[int] = None,
+        width: int = 1280,
+        height: int = 800,
+        icon: Optional[str] = None,
+        use_inner_size: bool = False,
+        title_bar_style: str = "default",
+    ) -> str: ...
+
+    async def get_element_rect(
+        self,
+        pid: int | str,
+        selector: str,
+        *,
+        space: Literal["window", "screen"] = "window",
+        timeout: float = 0.5,
+    ) -> dict[str, Any] | None: ...
+
+    async def execute_javascript(self, pid: int | str, javascript: str) -> Any: ...
+
+    async def execute_action(self, action: Any) -> None: ...
+
+    async def click_element(self, pid: int | str, selector: str) -> None: ...
+
+    async def right_click_element(self, pid: int | str, selector: str) -> None: ...
+
+    async def screenshot(self) -> bytes: ...
+
+    async def get_snapshot(self) -> Snapshot: ...
+
+    async def close_all_windows(self) -> None: ...
+
+    async def close(self) -> None: ...
+
+    async def extract_pruned_ax_tree(
+        self, pid: int | str | None = None
+    ) -> tuple[str, list[PrunedDomElement], int | None]: ...
+
+    async def extract_bug_evidence_box(
+        self, pid: int | str | None = None
+    ) -> tuple[float, float, float, float] | None: ...
+
+
 class PlaywrightDesktopSession:
-    """Headless Playwright implementation of cua_bench.computers.base.DesktopSession."""
+    """Headless Playwright implementation of BrowserDesktopSession.
+
+    Implements the browser-window and DOM inspection subset used by LocalEnvironment
+    and synthetic QA tasks without native Docker/QEMU OS shell or app-registry methods.
+    """
 
     def __init__(
         self,
@@ -247,10 +330,6 @@ class PlaywrightDesktopSession:
     def vnc_url(self) -> str:
         return ""
 
-    @property
-    def apps(self) -> Any:
-        raise NotImplementedError("apps proxy is not used in PlaywrightDesktopSession.")
-
     async def get_element_rect(
         self,
         pid: int | str,
@@ -348,21 +427,6 @@ class PlaywrightDesktopSession:
             if self._playwright is not None:
                 await self._playwright.stop()
                 self._playwright = None
-
-    async def run_command(
-        self,
-        command: str,
-        *,
-        timeout: Optional[float] = None,
-        check: bool = True,
-    ) -> Any:
-        raise NotImplementedError("run_command is not supported in PlaywrightDesktopSession.")
-
-    async def install_app(self, app_name: str, *, with_shortcut: bool = True, **kwargs: Any) -> None:
-        raise NotImplementedError("install_app is not supported in PlaywrightDesktopSession.")
-
-    async def launch_app(self, app_name: str, **kwargs: Any) -> None:
-        raise NotImplementedError("launch_app is not supported in PlaywrightDesktopSession.")
 
     async def extract_pruned_ax_tree(
         self, pid: int | str | None = None

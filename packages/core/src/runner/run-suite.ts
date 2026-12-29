@@ -368,8 +368,11 @@ function truncateStr(s: string, maxLen: number): string {
   return `${s.slice(0, Math.max(0, maxLen - 3))}...`;
 }
 
-function fitCompactSummary(summary: RunSummary): RunSummary {
+export function fitCompactSummary(summary: RunSummary): RunSummary {
   const maxChars = 1800;
+  const serializedLength = (candidate: RunSummary): number =>
+    `${JSON.stringify(candidate, null, 2)}\n`.length;
+
   let candidate: RunSummary = {
     ...summary,
     assertions: summary.assertions.map((a) => ({
@@ -384,7 +387,7 @@ function fitCompactSummary(summary: RunSummary): RunSummary {
       : null,
   };
 
-  if (JSON.stringify(candidate).length <= maxChars) {
+  if (serializedLength(candidate) <= maxChars) {
     return candidate;
   }
 
@@ -400,6 +403,52 @@ function fitCompactSummary(summary: RunSummary): RunSummary {
           reasoning: truncateStr(candidate.visual_bug.reasoning, 64),
         }
       : null,
+  };
+
+  if (serializedLength(candidate) <= maxChars) {
+    return candidate;
+  }
+
+  candidate = {
+    ...candidate,
+    assertions: candidate.assertions.map((a) => ({
+      ...a,
+      detail: truncateStr(a.detail, 20),
+    })),
+    visual_bug: candidate.visual_bug
+      ? {
+          ...candidate.visual_bug,
+          reasoning: truncateStr(candidate.visual_bug.reasoning, 32),
+        }
+      : null,
+  };
+
+  if (serializedLength(candidate) <= maxChars) {
+    return candidate;
+  }
+
+  candidate = {
+    ...candidate,
+    vlm_base_url:
+      candidate.vlm_base_url !== null
+        ? truncateStr(candidate.vlm_base_url, 64)
+        : null,
+    vlm_model:
+      candidate.vlm_model !== null ? truncateStr(candidate.vlm_model, 64) : null,
+  };
+
+  if (serializedLength(candidate) <= maxChars) {
+    return candidate;
+  }
+
+  candidate = {
+    ...candidate,
+    vlm_base_url:
+      candidate.vlm_base_url !== null
+        ? truncateStr(candidate.vlm_base_url, 32)
+        : null,
+    vlm_model:
+      candidate.vlm_model !== null ? truncateStr(candidate.vlm_model, 32) : null,
   };
 
   return candidate;
@@ -702,15 +751,29 @@ export async function runSuite(
             const roleByAxIndex = Object.fromEntries(
               snapWithShot.elements.map((e) => [e.ax_index, e.role])
             );
-            const grounding = await vlm.groundAction({
-              screenshotBuffer: snapWithShot.screenshot_buffer,
-              instruction,
-              prunedAxTree: snapWithShot.tree_text,
-              validAxIndices: snapWithShot.elements.map((e) => e.ax_index),
-              stepId: step.id,
-              ...(step.target?.role ? { expectedRole: step.target.role } : {}),
-              roleByAxIndex,
-            });
+            let groundingOk = false;
+            let grounding: GroundingAction;
+            try {
+              grounding = await vlm.groundAction({
+                screenshotBuffer: snapWithShot.screenshot_buffer,
+                instruction,
+                prunedAxTree: snapWithShot.tree_text,
+                validAxIndices: snapWithShot.elements.map((e) => e.ax_index),
+                stepId: step.id,
+                ...(step.target?.role ? { expectedRole: step.target.role } : {}),
+                roleByAxIndex,
+              });
+              groundingOk = true;
+            } finally {
+              const meta = vlm.getEndpointMetadata();
+              emitEvent("vlm_call", {
+                purpose: "grounding",
+                step_id: step.id,
+                ok: groundingOk,
+                vlm_base_url: meta.baseUrl,
+                vlm_model: meta.model,
+              });
+            }
 
             let groundedEl: PrunedAxElement | null = null;
             if (grounding.strategy === "ax_index" && grounding.ax_index !== null) {
@@ -782,7 +845,7 @@ export async function runSuite(
                   {
                     box: healedBox,
                     label: `HEALED: ${step.id}`,
-                    color: "#f59e0b",
+                    color: "#b45309",
                   },
                 ]
               );
@@ -880,7 +943,7 @@ export async function runSuite(
             await writeScreenshotArtifact(
               `${step.id}-failed.png`,
               failSnap.screenshot_buffer,
-              [{ label: `FAILED: ${step.id}`, color: "#ef4444" }]
+              [{ label: `FAILED: ${step.id}`, color: "#b91c1c" }]
             );
           }
         } catch {
@@ -915,7 +978,7 @@ export async function runSuite(
             [
               {
                 label: `ASSERTION FAILED: ${failedDet.map((a) => a.id).join(", ")}`,
-                color: "#ef4444",
+                color: "#b91c1c",
               },
             ]
           );
@@ -949,10 +1012,23 @@ export async function runSuite(
           }
           const vlm = getVlm();
           llmCalls += 1;
-          visualBug = await vlm.triageVisualBug({
-            screenshotBuffer: snapShot.screenshot_buffer,
-            contextText: `Suite: ${spec.name}, window: ${snapShot.window_title ?? ""}`,
-          });
+          let triageOk = false;
+          try {
+            visualBug = await vlm.triageVisualBug({
+              screenshotBuffer: snapShot.screenshot_buffer,
+              contextText: `Suite: ${spec.name}, window: ${snapShot.window_title ?? ""}`,
+            });
+            triageOk = true;
+          } finally {
+            const meta = vlm.getEndpointMetadata();
+            emitEvent("vlm_call", {
+              purpose: "visual_check",
+              assertion_id: vc.id,
+              ok: triageOk,
+              vlm_base_url: meta.baseUrl,
+              vlm_model: meta.model,
+            });
+          }
           if (visualBug.has_bug) {
             await writeScreenshotArtifact(
               "visual-bug.png",
@@ -961,7 +1037,7 @@ export async function runSuite(
                 {
                   box: visualBug.evidence_box,
                   label: `${visualBug.bug_category} [${visualBug.severity}]`,
-                  color: "#ef4444",
+                  color: "#b91c1c",
                 },
               ]
             );
@@ -1076,14 +1152,22 @@ export async function runSuite(
     : allStepsOk && allAssertionsOk
       ? "passed"
       : "failed";
+  const exitCode = status === "passed" ? 0 : 1;
+  const vlmMetadata =
+    llmCalls > 0
+      ? (vlmInstance?.getEndpointMetadata() ?? { baseUrl: null, model: null })
+      : { baseUrl: null, model: null };
 
   const rawSummary: RunSummary = {
     run_id: runId,
     suite: spec.name,
     mode,
     status,
+    exit_code: exitCode,
     duration_ms: Date.now() - startedAt,
     llm_calls: llmCalls,
+    vlm_base_url: vlmMetadata.baseUrl,
+    vlm_model: vlmMetadata.model,
     tiers_used: Array.from(tiersUsedSet),
     steps: stepResults,
     assertions,
@@ -1093,7 +1177,13 @@ export async function runSuite(
 
   const summary = RunSummarySchema.parse(fitCompactSummary(rawSummary));
   fs.writeFileSync(summaryPath, `${JSON.stringify(summary, null, 2)}\n`, "utf8");
-  emitEvent("run_finished", { status: summary.status, llm_calls: llmCalls });
+  emitEvent("run_finished", {
+    status: summary.status,
+    exit_code: summary.exit_code,
+    llm_calls: llmCalls,
+    vlm_base_url: summary.vlm_base_url,
+    vlm_model: summary.vlm_model,
+  });
 
   return {
     summary,

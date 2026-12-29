@@ -10,17 +10,78 @@
     <title>NoteFlow</title>
     <style>
       :root {
-        --bg-app: #f8fafc;
-        --bg-sidebar: #f1f5f9;
-        --bg-surface: #ffffff;
-        --border-subtle: #cbd5e1;
-        --text-primary: #0f172a;
-        --text-secondary: #475569;
-        --accent: #2563eb;
-        --accent-hover: #1d4ed8;
-        --danger: #dc2626;
-        --danger-soft: #fef2f2;
-        --success: #15803d;
+        color-scheme: light dark;
+        --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+        --font-ui: "Avenir Next", "Segoe UI", "Helvetica Neue", ui-sans-serif, sans-serif;
+        --text-xs: 0.75rem;
+        --text-sm: 0.875rem;
+        --text-base: 1rem;
+        --text-lg: 1.25rem;
+        --radius-sm: 6px;
+        --radius-md: 8px;
+        --radius-lg: 12px;
+        --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+
+        /* Warm Ink & Parchment — Light */
+        --bg-app: #f6f4ef;
+        --bg-sidebar: #ede9e0;
+        --bg-surface: #fcfbf8;
+        --bg-surface-hover: #e3ddd1;
+        --bg-active-note: var(--bg-surface);
+        --border-subtle: #cfc8b8;
+        --border-control: #7f7665;
+        --border-strong: #655d4f;
+        --text-primary: #1c1a17;
+        --text-secondary: #544e44;
+        --accent: #184e77;
+        --accent-hover: #123b5c;
+        --accent-text: #fcfbf8;
+        --secondary-bg: #fcfbf8;
+        --secondary-hover: #ede9e0;
+        --secondary-text: #1c1a17;
+        --status-bg: #e3ddd1;
+        --status-text: #433e36;
+        --success-bg: #dff3e6;
+        --success-text: #14532d;
+        --danger: #a91d22;
+        --danger-hover: #881519;
+        --danger-soft: #fce8e8;
+        --danger-text-on-solid: #fcfbf8;
+        --backdrop: rgba(28, 26, 23, 0.56);
+        --shadow-card: 0 1px 2px rgba(28, 26, 23, 0.08);
+        --shadow-modal: 0 20px 44px rgba(28, 26, 23, 0.24);
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg-app: #161513;
+          --bg-sidebar: #1e1c19;
+          --bg-surface: #26231f;
+          --bg-surface-hover: #302c27;
+          --bg-active-note: #2d2924;
+          --border-subtle: #3d3831;
+          --border-control: #887f72;
+          --border-strong: #a3998b;
+          --text-primary: #f3efe6;
+          --text-secondary: #c2b9aa;
+          --accent: #6cb2e2;
+          --accent-hover: #8bc3ea;
+          --accent-text: #101923;
+          --secondary-bg: #2b2722;
+          --secondary-hover: #38332c;
+          --secondary-text: #f3efe6;
+          --status-bg: #302c27;
+          --status-text: #d6cec0;
+          --success-bg: #153322;
+          --success-text: #8ee0ab;
+          --danger: #f28b82;
+          --danger-hover: #f6a49d;
+          --danger-soft: #3d191a;
+          --danger-text-on-solid: #1a0b0b;
+          --backdrop: rgba(10, 9, 8, 0.72);
+          --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
+          --shadow-modal: 0 24px 48px rgba(0, 0, 0, 0.52);
+        }
       }
 
       * {
@@ -31,35 +92,36 @@
       body {
         margin: 0;
         padding: 0;
-        height: 100%;
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+        min-height: 100%;
+        font-family: var(--font-ui);
+        font-size: var(--text-base);
         background: var(--bg-app);
         color: var(--text-primary);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      :is(button, textarea, input, [tabindex]):focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
       }
 
       .app-shell {
         display: flex;
-        height: 100vh;
-        width: 100vw;
-        overflow: hidden;
+        min-height: 100vh;
+        height: 100dvh;
+        width: 100%;
       }
 
       .sidebar {
-        width: 260px;
+        width: clamp(210px, 24vw, 272px);
         flex-shrink: 0;
         background: var(--bg-sidebar);
-        border-right: 1px solid var(--border-subtle);
+        border-inline-end: 1px solid var(--border-subtle);
         display: flex;
         flex-direction: column;
-        padding: 18px 16px;
-        gap: 14px;
-      }
-
-      .sidebar-brand {
-        font-size: 16px;
-        font-weight: 700;
-        letter-spacing: -0.01em;
-        color: var(--text-primary);
+        padding: 1.25rem 1rem;
+        gap: 0.875rem;
+        min-height: 0;
       }
 
       .sidebar-actions {
@@ -69,40 +131,46 @@
 
       .btn-primary {
         width: 100%;
-        padding: 10px 14px;
+        min-height: 44px;
+        min-width: 44px;
+        padding: 0.625rem 0.875rem;
         border: 1px solid var(--accent);
-        border-radius: 8px;
+        border-radius: var(--radius-md);
         background: var(--accent);
-        color: #ffffff;
-        font-size: 14px;
+        color: var(--accent-text);
+        font-family: inherit;
+        font-size: var(--text-sm);
         font-weight: 600;
         cursor: pointer;
         text-align: center;
+        transition:
+          background-color 160ms var(--ease-out-quart),
+          border-color 160ms var(--ease-out-quart),
+          transform 120ms var(--ease-out-quart);
       }
 
       .btn-primary:hover {
         background: var(--accent-hover);
+        border-color: var(--accent-hover);
       }
 
-      .btn-primary:focus-visible,
-      .btn-export:focus-visible,
-      .btn-danger:focus-visible,
-      .editor-textarea:focus-visible {
-        outline: 2px solid var(--accent);
-        outline-offset: 2px;
+      .btn-primary:active,
+      .btn-export:active,
+      .btn-danger:active {
+        transform: scale(0.985);
       }
 
       .mutated-layout {
-        margin-top: 80px;
+        margin-block-start: 80px;
       }
 
       .sidebar-section-label {
-        font-size: 11px;
-        font-weight: 600;
+        margin: 0.25rem 0 0;
+        font-size: var(--text-xs);
+        font-weight: 700;
         text-transform: uppercase;
-        letter-spacing: 0.06em;
+        letter-spacing: 0.08em;
         color: var(--text-secondary);
-        margin-top: 6px;
       }
 
       .note-list {
@@ -111,45 +179,59 @@
         padding: 0;
         display: flex;
         flex-direction: column;
-        gap: 6px;
+        gap: 0.375rem;
         overflow-y: auto;
         flex: 1;
+        min-height: 0;
       }
 
       .note-item {
         width: 100%;
-        text-align: left;
-        padding: 10px 12px;
-        border-radius: 8px;
+        min-height: 44px;
+        min-width: 44px;
+        text-align: start;
+        padding: 0.625rem 0.75rem;
+        border-radius: var(--radius-md);
         border: 1px solid transparent;
         background: transparent;
         color: var(--text-primary);
+        font-family: inherit;
         cursor: pointer;
         display: flex;
         flex-direction: column;
-        gap: 3px;
+        gap: 0.1875rem;
+        transition:
+          background-color 140ms var(--ease-out-quart),
+          border-color 140ms var(--ease-out-quart);
+      }
+
+      .note-item:hover {
+        background: var(--bg-surface-hover);
       }
 
       .note-item.active {
-        background: var(--bg-surface);
-        border-color: var(--border-subtle);
-        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+        background: var(--bg-active-note);
+        border-color: var(--border-control);
+        border-inline-start: 3px solid var(--accent);
+        box-shadow: var(--shadow-card);
       }
 
       .note-item-title {
-        font-size: 13px;
+        font-size: var(--text-sm);
         font-weight: 600;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+        max-width: 100%;
       }
 
       .note-item-preview {
-        font-size: 12px;
+        font-size: var(--text-xs);
         color: var(--text-secondary);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+        max-width: 100%;
       }
 
       .workspace {
@@ -158,44 +240,52 @@
         flex-direction: column;
         background: var(--bg-surface);
         min-width: 0;
+        min-height: 0;
       }
 
       .topbar {
-        height: 60px;
+        min-height: 60px;
         border-bottom: 1px solid var(--border-subtle);
-        padding: 0 24px;
+        padding: 0.75rem 1.5rem;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 16px;
+        flex-wrap: wrap;
+        gap: 0.75rem 1rem;
       }
 
       .doc-meta {
         display: flex;
         align-items: center;
-        gap: 12px;
+        flex-wrap: wrap;
+        gap: 0.5rem 0.75rem;
         min-width: 0;
       }
 
       .doc-heading {
         margin: 0;
-        font-size: 17px;
+        font-family: var(--font-display);
+        font-size: var(--text-lg);
         font-weight: 600;
+        letter-spacing: -0.015em;
+        line-height: 1.2;
         color: var(--text-primary);
+        overflow-wrap: anywhere;
       }
 
       .status-pill {
-        font-size: 12px;
-        font-weight: 500;
-        padding: 3px 10px;
+        font-size: var(--text-xs);
+        font-weight: 600;
+        padding: 0.25rem 0.625rem;
         border-radius: 999px;
-        background: #e2e8f0;
-        color: var(--text-secondary);
+        background: var(--status-bg);
+        color: var(--status-text);
+        white-space: nowrap;
       }
 
       .status-pill.success {
-        background: #dcfce7;
-        color: var(--success);
+        background: var(--success-bg);
+        color: var(--success-text);
       }
 
       .status-pill.error {
@@ -204,84 +294,117 @@
       }
 
       .btn-export {
-        padding: 9px 16px;
-        border: 1px solid var(--border-subtle);
-        border-radius: 8px;
-        background: #0f172a;
-        color: #ffffff;
-        font-size: 13px;
+        min-height: 44px;
+        min-width: 44px;
+        padding: 0.5rem 1rem;
+        border: 1px solid var(--border-control);
+        border-radius: var(--radius-md);
+        background: var(--secondary-bg);
+        color: var(--secondary-text);
+        font-family: inherit;
+        font-size: var(--text-sm);
         font-weight: 600;
         cursor: pointer;
         flex-shrink: 0;
+        transition:
+          background-color 160ms var(--ease-out-quart),
+          border-color 160ms var(--ease-out-quart),
+          transform 120ms var(--ease-out-quart);
       }
 
       .btn-export:hover {
-        background: #1e293b;
+        background: var(--secondary-hover);
+        border-color: var(--border-strong);
       }
 
       .editor-container {
         flex: 1;
-        padding: 24px;
+        padding: 1.5rem;
         display: flex;
         flex-direction: column;
+        min-height: 0;
       }
 
       .editor-textarea {
         flex: 1;
         width: 100%;
-        border: 1px solid var(--border-subtle);
-        border-radius: 10px;
-        padding: 18px;
-        font-family: inherit;
-        font-size: 15px;
-        line-height: 1.6;
+        max-width: 72ch;
+        margin-inline: auto;
+        min-height: 220px;
+        border: 1px solid var(--border-control);
+        border-radius: var(--radius-lg);
+        padding: 1.25rem 1.375rem;
+        font-family: var(--font-ui);
+        font-size: var(--text-base);
+        line-height: 1.65;
         color: var(--text-primary);
         background: var(--bg-surface);
         resize: none;
+        transition: border-color 160ms var(--ease-out-quart);
+      }
+
+      .editor-textarea::placeholder {
+        color: var(--text-secondary);
+      }
+
+      .editor-textarea:hover {
+        border-color: var(--border-strong);
       }
 
       .modal-backdrop[hidden] {
         display: none;
       }
 
+      @keyframes modalIn {
+        from {
+          opacity: 0;
+          transform: translateY(8px) scale(0.98);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0) scale(1);
+        }
+      }
+
       .modal-backdrop {
         position: fixed;
         inset: 0;
-        background: rgba(15, 23, 42, 0.58);
+        background: var(--backdrop);
         display: flex;
         align-items: center;
         justify-content: center;
         z-index: 1000;
-        padding: 24px;
+        padding: 1.5rem;
       }
 
       .modal-dialog {
         width: 100%;
-        max-width: 440px;
-        background: #ffffff;
+        max-width: 28rem;
+        background: var(--bg-surface);
         border: 2px solid var(--danger);
-        border-radius: 12px;
-        box-shadow: 0 24px 48px rgba(15, 23, 42, 0.28);
-        padding: 24px;
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-modal);
+        padding: 1.5rem;
         display: flex;
         flex-direction: column;
-        gap: 14px;
+        gap: 0.875rem;
+        animation: modalIn 180ms var(--ease-out-quart);
       }
 
       .modal-header {
         display: flex;
         align-items: center;
-        gap: 12px;
+        gap: 0.75rem;
       }
 
       .modal-badge {
-        width: 32px;
-        height: 32px;
+        width: 2rem;
+        height: 2rem;
         border-radius: 999px;
         background: var(--danger);
-        color: #ffffff;
+        color: var(--danger-text-on-solid);
         font-weight: 800;
-        font-size: 18px;
+        font-size: var(--text-base);
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -290,40 +413,80 @@
 
       .modal-title {
         margin: 0;
-        font-size: 18px;
+        font-family: var(--font-display);
+        font-size: var(--text-lg);
         font-weight: 700;
+        line-height: 1.25;
         color: var(--danger);
       }
 
       .modal-desc {
         margin: 0;
-        font-size: 14px;
-        line-height: 1.5;
+        font-size: var(--text-sm);
+        line-height: 1.55;
         color: var(--text-secondary);
       }
 
       .modal-actions {
         display: flex;
         justify-content: flex-end;
-        margin-top: 6px;
+        margin-block-start: 0.375rem;
       }
 
       .btn-danger {
-        padding: 8px 18px;
+        min-height: 44px;
+        min-width: 44px;
+        padding: 0.5rem 1.25rem;
         border: none;
-        border-radius: 8px;
+        border-radius: var(--radius-md);
         background: var(--danger);
-        color: #ffffff;
-        font-size: 13px;
+        color: var(--danger-text-on-solid);
+        font-family: inherit;
+        font-size: var(--text-sm);
         font-weight: 600;
         cursor: pointer;
+        transition:
+          background-color 160ms var(--ease-out-quart),
+          transform 120ms var(--ease-out-quart);
+      }
+
+      .btn-danger:hover {
+        background: var(--danger-hover);
+      }
+
+      @media (max-width: 720px) {
+        .app-shell {
+          flex-direction: column;
+          height: auto;
+          overflow-y: auto;
+        }
+
+        .sidebar {
+          width: 100%;
+          border-inline-end: none;
+          border-bottom: 1px solid var(--border-subtle);
+          max-height: 40vh;
+        }
+
+        .editor-container {
+          padding: 1rem;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+        }
       }
     </style>
   </head>
   <body>
-    <div class="app-shell">
+    <div id="app-shell" class="app-shell">
       <aside class="sidebar" aria-label="Sidebar">
-        <div class="sidebar-brand">NoteFlow</div>
         <div class="sidebar-actions">
           <button
             id="new-note-btn"
@@ -334,7 +497,7 @@
             New Note
           </button>
         </div>
-        <div class="sidebar-section-label">Notes</div>
+        <h2 id="notes-heading" class="sidebar-section-label">Notes</h2>
         <ul id="note-list" class="note-list" aria-label="Notes"></ul>
       </aside>
 
@@ -354,7 +517,7 @@
           </button>
         </header>
 
-        <section class="editor-container">
+        <section class="editor-container" aria-label="Editor Workspace">
           <textarea
             id="note-editor"
             class="editor-textarea"
@@ -379,7 +542,7 @@
           <h2 id="error-modal-title" class="modal-title">Export Failed: Disk Error</h2>
         </div>
         <p id="error-modal-desc" class="modal-desc">
-          Unable to write q4-plan.pdf to disk. The export operation has been aborted.
+          Unable to write the PDF to disk. The export operation has been aborted.
         </p>
         <div class="modal-actions">
           <button

@@ -9,14 +9,18 @@ import {
 function makeRunSuiteResult(
   overrides: Partial<RunSuiteResult["summary"]> = {},
 ): RunSuiteResult {
+  const status = overrides.status ?? "passed";
   return {
     summary: {
       run_id: "run-001",
       suite: "sample-suite",
       mode: "replay_strict",
-      status: "passed",
+      status,
+      exit_code: status === "passed" ? 0 : 1,
       duration_ms: 1200,
       llm_calls: 0,
+      vlm_base_url: null,
+      vlm_model: null,
       tiers_used: ["ax"],
       steps: [{ id: "step-1", tier: "ax", ok: true }],
       assertions: [],
@@ -254,6 +258,19 @@ describe("deskqa CLI", () => {
     expect(stdout).toHaveBeenCalledWith(JSON.stringify(failedResult, null, 2));
     expect(stderr).not.toHaveBeenCalled();
     expect(exit).toHaveBeenCalledWith(1);
+
+    // Propagates explicit summary.exit_code for both discover and run
+    exit.mockClear();
+    const customDiscover = makeRunSuiteResult({ status: "failed", exit_code: 2 });
+    runSuite.mockResolvedValueOnce(customDiscover);
+    await program.parseAsync(["node", "deskqa", "discover", "suite.qa.yaml"]);
+    expect(exit).toHaveBeenCalledWith(2);
+
+    exit.mockClear();
+    const customRun = makeRunSuiteResult({ status: "error", exit_code: 3 });
+    runSuite.mockResolvedValueOnce(customRun);
+    await program.parseAsync(["node", "deskqa", "run", "suite.qa.yaml"]);
+    expect(exit).toHaveBeenCalledWith(3);
   });
 
   it("writes runSuite errors to stderr and exits 1 for `discover` and `run`", async () => {

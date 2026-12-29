@@ -46,8 +46,11 @@ describe("approveHeal & inspectFailure", () => {
           suite: "sample-suite",
           mode: "replay_with_heal",
           status: "passed",
+          exit_code: 0,
           duration_ms: 420,
           llm_calls: 1,
+          vlm_base_url: "http://127.0.0.1:8088/v1",
+          vlm_model: "test-model",
           tiers_used: ["vlm_tier3"],
           steps: [{ id: "click-primary", tier: "vlm_tier3", ok: true }],
           assertions: [
@@ -146,6 +149,63 @@ describe("approveHeal & inspectFailure", () => {
         status: string;
       };
       expect(updatedPatch.status).toBe("approved");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("normalizes legacy pre-upgrade summary.json objects in inspectFailure", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "deskqa-legacy-inspect-"));
+    try {
+      const passedRunId = "run-legacy-pass";
+      const passedDir = path.join(tmpDir, ".qa-runs", passedRunId);
+      fs.mkdirSync(passedDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(passedDir, "summary.json"),
+        JSON.stringify({
+          run_id: passedRunId,
+          suite: "legacy-suite",
+          mode: "replay_strict",
+          status: "passed",
+          duration_ms: 100,
+          llm_calls: 0,
+          tiers_used: ["element_background"],
+          steps: [{ id: "step-1", tier: "element_background", ok: true }],
+          assertions: [],
+          visual_bug: null,
+          patch_path: null,
+        })
+      );
+
+      const failedRunId = "run-legacy-fail";
+      const failedDir = path.join(tmpDir, ".qa-runs", failedRunId);
+      fs.mkdirSync(failedDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(failedDir, "summary.json"),
+        JSON.stringify({
+          run_id: failedRunId,
+          suite: "legacy-suite",
+          mode: "replay_strict",
+          status: "failed",
+          duration_ms: 150,
+          llm_calls: 0,
+          tiers_used: [],
+          steps: [{ id: "step-1", tier: "failed", ok: false }],
+          assertions: [],
+          visual_bug: null,
+          patch_path: null,
+        })
+      );
+
+      const passedInspect = await inspectFailure(passedRunId, tmpDir);
+      expect(passedInspect.summary.exit_code).toBe(0);
+      expect(passedInspect.summary.vlm_base_url).toBeNull();
+      expect(passedInspect.summary.vlm_model).toBeNull();
+
+      const failedInspect = await inspectFailure(failedRunId, tmpDir);
+      expect(failedInspect.summary.exit_code).toBe(1);
+      expect(failedInspect.summary.vlm_base_url).toBeNull();
+      expect(failedInspect.summary.vlm_model).toBeNull();
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

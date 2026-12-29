@@ -192,6 +192,13 @@ export class VlmClient {
     this.timeoutMs = options?.timeoutMs ?? 60000;
   }
 
+  getEndpointMetadata(): { baseUrl: string | null; model: string | null } {
+    return {
+      baseUrl: this.resolvedBaseUrl ?? null,
+      model: this.resolvedModel ?? null,
+    };
+  }
+
   private getAuthHeaders(): Record<string, string> {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",

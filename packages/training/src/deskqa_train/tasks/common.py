@@ -5,7 +5,10 @@ from typing import Any, Callable, Optional
 import cua_bench as cb
 from playwright.async_api import Browser
 
-from deskqa_train.playwright_session import PlaywrightDesktopSession
+from deskqa_train.playwright_session import (
+    BrowserDesktopSession,
+    PlaywrightDesktopSession,
+)
 
 
 class LocalEnvironment(cb.Environment):
@@ -49,7 +52,9 @@ class LocalEnvironment(cb.Environment):
         self.session_config = dict(provider_config or {})
         self.setup_config = dict(setup_config or {})
 
-        session = PlaywrightDesktopSession(self, browser=self._shared_browser)
+        session: BrowserDesktopSession = PlaywrightDesktopSession(
+            self, browser=self._shared_browser
+        )
         await session.start(headless=self.headless)
         self.session = session
         self.page = session.page

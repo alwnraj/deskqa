@@ -70,9 +70,25 @@ export async function inspectFailure(
     throw new Error(`summary.json not found in run directory: ${runDir}`);
   }
 
-  const summary = RunSummarySchema.parse(
-    JSON.parse(fs.readFileSync(summaryPath, "utf8"))
-  );
+  const rawSummary: unknown = JSON.parse(fs.readFileSync(summaryPath, "utf8"));
+  const normalizedSummary =
+    rawSummary && typeof rawSummary === "object" && !Array.isArray(rawSummary)
+      ? (() => {
+          const obj = { ...(rawSummary as Record<string, unknown>) };
+          if (obj["exit_code"] === undefined) {
+            obj["exit_code"] = obj["status"] === "passed" ? 0 : 1;
+          }
+          if (obj["vlm_base_url"] === undefined) {
+            obj["vlm_base_url"] = null;
+          }
+          if (obj["vlm_model"] === undefined) {
+            obj["vlm_model"] = null;
+          }
+          return obj;
+        })()
+      : rawSummary;
+
+  const summary = RunSummarySchema.parse(normalizedSummary);
   const stderrTail = readTail(path.join(runDir, "app-stderr.log"), 4096);
 
   const dirEntries = fs.readdirSync(runDir).sort();

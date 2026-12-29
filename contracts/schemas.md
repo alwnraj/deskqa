@@ -193,8 +193,12 @@ Written to `.qa-runs/<run_id>/<suite>.patch.json` on Tier-3 self-heal in `replay
 ```
 
 ### 5.3 `.qa-runs/<run_id>/` Evidence Bundle
-- `events.ndjson`: ordered JSON lines for lifecycle, step tiers, retries, and assertions.
-- `summary.json`: strictly **`< 500` tokens** (`<= 1800` chars) with `{ run_id, suite, mode, status, duration_ms, llm_calls, tiers_used, steps: [{ id, tier, ok }], assertions: [{ id, type, ok, detail }], visual_bug: VisualBugTriage | null, patch_path: string | null }`.
+- `events.ndjson`: ordered JSON lines for lifecycle, step tiers, retries, VLM calls, and assertions:
+  - `vlm_call`: emitted whenever Tier-3 grounding (`purpose: "grounding"`, `step_id`) or visual check (`purpose: "visual_check"`, `assertion_id`) attempts a VLM request (`ok: boolean`, `vlm_base_url: string | null`, `vlm_model: string | null`).
+  - `run_finished`: `{ ts, type: "run_finished", status, exit_code, llm_calls, vlm_base_url, vlm_model }`.
+- `summary.json`: strictly **`< 500` tokens** (`<= 1800` chars pretty-printed on disk) with `{ run_id, suite, mode, status, exit_code, duration_ms, llm_calls, vlm_base_url, vlm_model, tiers_used, steps: [{ id, tier, ok }], assertions: [{ id, type, ok, detail }], visual_bug: VisualBugTriage | null, patch_path: string | null }`.
+  - `exit_code`: integer `>= 0` (`0` when `status === "passed"`, `1` when `"failed"` or `"error"`).
+  - `vlm_base_url`, `vlm_model`: `null` when `llm_calls === 0` (e.g. `replay_strict`); otherwise the resolved VLM endpoint base URL and model ID.
 - `screenshots/`: `sharp`-annotated PNGs (colored bbox + step/severity label) for failed, healed, and visual-bug-triaged steps.
 - `ax-snapshot-<step_id>.json`: pruned AX element snapshot for failed/healed steps.
 - `app-stderr.log`: bounded stderr ring buffer captured from child app process.

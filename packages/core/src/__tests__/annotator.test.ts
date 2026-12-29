@@ -1,6 +1,57 @@
 import { describe, expect, it } from "vitest";
 import sharp from "sharp";
-import { annotateScreenshot } from "../evidence/annotator.js";
+import {
+  annotateScreenshot,
+  buildAnnotationSvg,
+  computePillWidth,
+  pickReadableTextColor,
+} from "../evidence/annotator.js";
+
+interface PillRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function extractPillRects(svg: string): PillRect[] {
+  const rects: PillRect[] = [];
+  const rectRegex = /<rect\s+([^>]+?)\/>/g;
+  for (const match of svg.matchAll(rectRegex)) {
+    const attrs = match[1] ?? "";
+    if (attrs.includes("stroke=")) {
+      continue;
+    }
+    const getNum = (name: string): number => {
+      const m = attrs.match(new RegExp(`${name}="([0-9.-]+)"`));
+      return m ? Number(m[1]) : NaN;
+    };
+    rects.push({
+      x: getNum("x"),
+      y: getNum("y"),
+      width: getNum("width"),
+      height: getNum("height"),
+    });
+  }
+  return rects;
+}
+
+function rectsOverlap(a: PillRect, b: PillRect): boolean {
+  return (
+    a.x < b.x + b.width &&
+    a.x + a.width > b.x &&
+    a.y < b.y + b.height &&
+    a.y + a.height > b.y
+  );
+}
+
+function assertNoPillOverlaps(rects: PillRect[]): void {
+  for (let i = 0; i < rects.length; i += 1) {
+    for (let j = i + 1; j < rects.length; j += 1) {
+      expect(rectsOverlap(rects[i]!, rects[j]!)).toBe(false);
+    }
+  }
+}
 
 describe("annotateScreenshot", () => {
   it("produces a valid PNG with matching dimensions with and without bounding boxes", async () => {
@@ -32,7 +83,7 @@ describe("annotateScreenshot", () => {
       {
         box: null,
         label: "ASSERTION FAILED: artifact-exists",
-        color: "#ef4444",
+        color: "#b91c1c",
       },
       {
         label: "HEALED: step-1",
@@ -46,5 +97,126 @@ describe("annotateScreenshot", () => {
     const metaBanner = await sharp(bannerOnly).metadata();
     expect(metaBanner.width).toBe(640);
     expect(metaBanner.height).toBe(480);
+  });
+
+  it("picks WCAG-readable foreground ink for light and dark badge fills", () => {
+    expect(pickReadableTextColor("#b91c1c")).toBe("#ffffff");
+    expect(pickReadableTextColor("#b45309")).toBe("#ffffff");
+    expect(pickReadableTextColor("#047857")).toBe("#ffffff");
+    expect(pickReadableTextColor("#f59e0b")).toBe("#111827");
+    expect(pickReadableTextColor("#facc15")).toBe("#111827");
+    expect(pickReadableTextColor("#111")).toBe("#ffffff");
+    expect(pickReadableTextColor("invalid")).toBe("#ffffff");
+  });
+
+  it("computes wider pill widths for CJK/emoji labels and clamps on tiny canvases", () => {
+    const cjkLabel = "エラー: 保存できません";
+    const asciiSameCodePoints = "Error: saved";
+    expect(Array.from(cjkLabel).length).toBe(Array.from(asciiSameCodePoints).length);
+
+    const cjkWidth = computePillWidth(cjkLabel, 600);
+    const asciiWidth = computePillWidth(asciiSameCodePoints, 600);
+    expect(cjkWidth).toBeGreaterThan(asciiWidth);
+    // 9 wide CJK chars (2 units each) + 3 narrow chars = 21 display units
+    expect(cjkWidth).toBeGreaterThanOrEqual(Math.ceil(21 * 7.3 + 20));
+
+    const astralEmojiLabel = "🚨 Failed step";
+    const bmpEmojiLabel = "⚠ Failed step";
+    const asciiEmojiLen = "! Failed step";
+    expect(Array.from(astralEmojiLabel).length).toBe(Array.from(asciiEmojiLen).length);
+    expect(Array.from(bmpEmojiLabel).length).toBe(Array.from(asciiEmojiLen).length);
+
+    const asciiEmojiWidth = computePillWidth(asciiEmojiLen, 600);
+    expect(computePillWidth(astralEmojiLabel, 600)).toBeGreaterThan(asciiEmojiWidth);
+    expect(computePillWidth(bmpEmojiLabel, 600)).toBeGreaterThan(asciiEmojiWidth);
+    // Variation-selector emoji (U+26A0 U+FE0F) preserves full 2x width for U+26A0
+    expect(computePillWidth("⚠️ Failed step", 600)).toBe(
+      computePillWidth("⚠ Failed step", 600)
+    );
+
+    // Tiny-canvas maxWidth clamping
+    expect(
+      computePillWidth("Very long annotation label that exceeds canvas", 56)
+    ).toBe(56);
+    const tinySvg = buildAnnotationSvg(64, 48, [
+      {
+        box: [0.1, 0.1, 0.8, 0.8],
+        label: "Very long annotation label that exceeds canvas",
+        color: "#ef4444",
+      },
+    ]);
+    const tinyPills = extractPillRects(tinySvg);
+    expect(tinyPills).toHaveLength(1);
+    expect(tinyPills[0]!.width).toBeLessThanOrEqual(56);
+    expect(tinyPills[0]!.x + tinyPills[0]!.width).toBeLessThanOrEqual(64);
+  });
+
+  it("avoids pill collisions between banners and top-edge boxes in both orders and stacked boxes", async () => {
+    const basePng = await sharp({
+      create: {
+        width: 640,
+        height: 480,
+        channels: 4,
+        background: { r: 245, g: 247, b: 250, alpha: 1 },
+      },
+    })
+      .png()
+      .toBuffer();
+
+    const topEdgeBox = {
+      box: [0.02, 0.01, 0.4, 0.2] as [number, number, number, number],
+      label: "Top-edge box (y1 < 30)",
+      color: "#ef4444",
+    };
+    const topBanner = {
+      box: null,
+      label: "ASSERTION FAILED: top-left banner",
+      color: "#b91c1c",
+    };
+
+    const svgBoxThenBanner = buildAnnotationSvg(640, 480, [
+      topEdgeBox,
+      topBanner,
+    ]);
+    const pillsBoxThenBanner = extractPillRects(svgBoxThenBanner);
+    expect(pillsBoxThenBanner).toHaveLength(2);
+    assertNoPillOverlaps(pillsBoxThenBanner);
+
+    const svgBannerThenBox = buildAnnotationSvg(640, 480, [
+      topBanner,
+      topEdgeBox,
+    ]);
+    const pillsBannerThenBox = extractPillRects(svgBannerThenBox);
+    expect(pillsBannerThenBox).toHaveLength(2);
+    assertNoPillOverlaps(pillsBannerThenBox);
+
+    const stackedTopBoxes = [
+      {
+        box: [0.02, 0.01, 0.4, 0.2] as [number, number, number, number],
+        label: "First top-left box",
+        color: "#ef4444",
+      },
+      {
+        box: [0.03, 0.02, 0.42, 0.22] as [number, number, number, number],
+        label: "Second top-left box",
+        color: "#f59e0b",
+      },
+    ];
+    const svgStacked = buildAnnotationSvg(640, 480, stackedTopBoxes);
+    const pillsStacked = extractPillRects(svgStacked);
+    expect(pillsStacked).toHaveLength(2);
+    assertNoPillOverlaps(pillsStacked);
+
+    for (const annotations of [
+      [topEdgeBox, topBanner],
+      [topBanner, topEdgeBox],
+      stackedTopBoxes,
+    ]) {
+      const png = await annotateScreenshot(basePng, annotations);
+      expect(png.subarray(0, 4)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      const meta = await sharp(png).metadata();
+      expect(meta.width).toBe(640);
+      expect(meta.height).toBe(480);
+    }
   });
 });
