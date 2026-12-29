@@ -49,11 +49,13 @@ BUG_CATEGORIES: tuple[BugCategoryName, ...] = (
 
 @dataclass(frozen=True)
 class ThemePalette:
+    color_scheme: Literal["light", "dark"]
     bg: str
     sidebar_bg: str
     surface: str
     surface_alt: str
     border: str
+    border_control: str
     text: str
     muted: str
     accent: str
@@ -61,33 +63,41 @@ class ThemePalette:
     danger: str
     danger_text: str
     danger_bg: str
+    backdrop: str
+    shadow: str
     font_size: str
     padding: str
 
 
 THEME_PALETTES: dict[ThemeId, ThemePalette] = {
     "light_classic": ThemePalette(
-        bg="#f5f3ee",
-        sidebar_bg="#eae6dc",
-        surface="#fcfbf8",
-        surface_alt="#f1eee7",
-        border="#cbc4b6",
-        text="#1b1916",
-        muted="#524c42",
-        accent="#1d4d72",
-        accent_text="#fcfbf8",
+        color_scheme="light",
+        bg="#f2f5f4",
+        sidebar_bg="#e4eae8",
+        surface="#f9fbfa",
+        surface_alt="#ebf0ee",
+        border="#c2ccc9",
+        border_control="#6b7774",
+        text="#161c1a",
+        muted="#495451",
+        accent="#184e77",
+        accent_text="#f9fbfa",
         danger="#a91d22",
-        danger_text="#fcfbf8",
+        danger_text="#f9fbfa",
         danger_bg="#fceaea",
+        backdrop="rgba(22, 28, 26, 0.54)",
+        shadow="0 20px 44px rgba(22, 28, 26, 0.22)",
         font_size="1rem",
         padding="1rem",
     ),
     "dark_compact": ThemePalette(
+        color_scheme="dark",
         bg="#141619",
         sidebar_bg="#1b1e23",
         surface="#22262c",
         surface_alt="#292e36",
         border="#3b424d",
+        border_control="#848d9b",
         text="#eef0f3",
         muted="#aab2be",
         accent="#e09f3e",
@@ -95,15 +105,19 @@ THEME_PALETTES: dict[ThemeId, ThemePalette] = {
         danger="#f28b82",
         danger_text="#1a0909",
         danger_bg="#3b1518",
+        backdrop="rgba(10, 12, 15, 0.72)",
+        shadow="0 24px 48px rgba(4, 6, 8, 0.52)",
         font_size="0.9375rem",
         padding="0.875rem",
     ),
     "high_contrast": ThemePalette(
+        color_scheme="dark",
         bg="#050505",
         sidebar_bg="#0d0d0d",
         surface="#141414",
         surface_alt="#1d1d1d",
-        border="#f5f5f5",
+        border="#9e9e9e",
+        border_control="#f5f5f5",
         text="#fafaf7",
         muted="#e4e4de",
         accent="#facc15",
@@ -111,15 +125,19 @@ THEME_PALETTES: dict[ThemeId, ThemePalette] = {
         danger="#ff6b6b",
         danger_text="#050505",
         danger_bg="#2e0707",
+        backdrop="rgba(5, 5, 5, 0.82)",
+        shadow="0 24px 48px rgba(5, 5, 5, 0.72)",
         font_size="1rem",
         padding="1.125rem",
     ),
     "warm_paper": ThemePalette(
+        color_scheme="light",
         bg="#f7f3eb",
         sidebar_bg="#ede5d8",
         surface="#fffdf8",
         surface_alt="#f3ece0",
         border="#d6cbb8",
+        border_control="#827562",
         text="#2d261e",
         muted="#5e5345",
         accent="#9a4408",
@@ -127,6 +145,8 @@ THEME_PALETTES: dict[ThemeId, ThemePalette] = {
         danger="#a61c1c",
         danger_text="#fffdf8",
         danger_bg="#fdf0f0",
+        backdrop="rgba(45, 38, 30, 0.54)",
+        shadow="0 20px 44px rgba(45, 38, 30, 0.24)",
         font_size="1rem",
         padding="1rem",
     ),
@@ -420,9 +440,9 @@ def render_app_html(
         elif actual_bug == "clipped_modal":
             bug_overlay_html = (
                 '<div class="modal-clip-host">'
-                '<div class="clipped-modal" role="dialog" aria-label="Export Settings" data-bug-target="true">'
-                "<h2>Workspace Preferences Dialog</h2>"
-                "<p>Configure advanced serialization options, destination directories, and retention limits for automated runs.</p>"
+                '<div class="clipped-modal" role="dialog" aria-modal="true" aria-labelledby="clipped-modal-title" aria-describedby="clipped-modal-desc" data-bug-target="true">'
+                '<h2 id="clipped-modal-title">Workspace Preferences Dialog</h2>'
+                '<p id="clipped-modal-desc">Configure advanced serialization options, destination directories, and retention limits for automated runs.</p>'
                 '<div class="modal-actions"><button type="button" class="primary-cta">Confirm Settings</button></div>'
                 "</div>"
                 "</div>"
@@ -439,10 +459,10 @@ def render_app_html(
             )
         elif actual_bug == "unexpected_error_dialog":
             bug_overlay_html = (
-                '<div class="backdrop">'
-                '<div class="error-dialog" role="alertdialog" aria-label="Error Dialog" data-bug-target="true">'
-                f"<h2>{escape(cfg.error_title)}</h2>"
-                f"<p>{escape(cfg.error_body)}</p>"
+                '<div class="backdrop" id="bug-modal-backdrop">'
+                '<div class="error-dialog" role="alertdialog" aria-modal="true" aria-labelledby="error-dialog-title" aria-describedby="error-dialog-desc" data-bug-target="true">'
+                f'<h2 id="error-dialog-title">{escape(cfg.error_title)}</h2>'
+                f'<p id="error-dialog-desc">{escape(cfg.error_body)}</p>'
                 '<div class="modal-actions">'
                 '<button type="button" class="danger-btn" id="dismiss-err-btn" aria-label="Dismiss Error">Dismiss</button>'
                 "</div>"
@@ -451,6 +471,15 @@ def render_app_html(
             )
         elif actual_bug == "broken_layout_blank":
             shell_extra_class = " app-shell--blank"
+
+    shell_inert_attr = (
+        " inert"
+        if (
+            mode == "visual_bug"
+            and actual_bug in ("unexpected_error_dialog", "stuck_spinner", "clipped_modal")
+        )
+        else ""
+    )
 
     editor_class = "editor-area editor-area--code" if cfg.editor_is_code else "editor-area"
 
@@ -521,6 +550,31 @@ def render_app_html(
       });
     })();"""
 
+    dialog_script = ""
+    if mode == "visual_bug" and actual_bug == "unexpected_error_dialog":
+        dialog_script = """
+    (function () {
+      const backdrop = document.getElementById('bug-modal-backdrop');
+      const dismissBtn = document.getElementById('dismiss-err-btn');
+      const appShell = document.getElementById('app-shell');
+      if (!backdrop) return;
+      function dismissErrorDialog() {
+        if (backdrop.hidden) return;
+        backdrop.hidden = true;
+        if (appShell) appShell.inert = false;
+        appShell?.querySelector('.primary-cta, button, textarea')?.focus();
+      }
+      if (dismissBtn) {
+        dismissBtn.addEventListener('click', dismissErrorDialog);
+      }
+      document.addEventListener('keydown', (e) => {
+        if (!backdrop.hidden && e.key === 'Escape') {
+          e.preventDefault();
+          dismissErrorDialog();
+        }
+      });
+    })();"""
+
     html = f"""<!doctype html>
 <html lang="en">
 <head>
@@ -529,11 +583,14 @@ def render_app_html(
   <title>{escape(cfg.app_title)}</title>
   <style>
     :root {{
+      color-scheme: {pal.color_scheme};
       --bg: {pal.bg};
       --sidebar-bg: {pal.sidebar_bg};
       --surface: {pal.surface};
       --surface-alt: {pal.surface_alt};
+      --border-subtle: {pal.border};
       --border: {pal.border};
+      --border-control: {pal.border_control};
       --text: {pal.text};
       --muted: {pal.muted};
       --accent: {pal.accent};
@@ -541,6 +598,8 @@ def render_app_html(
       --danger: {pal.danger};
       --danger-text: {pal.danger_text};
       --danger-bg: {pal.danger_bg};
+      --backdrop: {pal.backdrop};
+      --shadow: {pal.shadow};
       --cta-shift-y: {cta_shift_y}px;
       --toolbar-shift-x: {toolbar_shift}px;
       --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
@@ -577,7 +636,7 @@ def render_app_html(
     .sidebar {{
       width: clamp(210px, 24vw, 272px);
       background: var(--sidebar-bg);
-      border-inline-end: 1px solid var(--border);
+      border-inline-end: 1px solid var(--border-subtle);
       padding: {pal.padding};
       display: flex;
       flex-direction: column;
@@ -622,7 +681,7 @@ def render_app_html(
       text-align: start;
       padding: 0.625rem 0.75rem;
       border-radius: 7px;
-      border: 1px solid var(--border);
+      border: 1px solid var(--border-control);
       background: var(--surface-alt);
       color: var(--text);
       cursor: pointer;
@@ -649,7 +708,7 @@ def render_app_html(
       flex-wrap: wrap;
       gap: 0.75rem 1rem;
       padding-bottom: 0.75rem;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid var(--border-subtle);
     }}
     .toolbar-left {{
       display: flex;
@@ -674,7 +733,7 @@ def render_app_html(
       font-weight: 600;
       padding: 0.25rem 0.625rem;
       border-radius: 999px;
-      border: 1px solid var(--border);
+      border: 1px solid var(--border-subtle);
       background: var(--surface-alt);
       color: var(--muted);
       white-space: nowrap;
@@ -712,7 +771,7 @@ def render_app_html(
       min-width: 44px;
       padding: 0.5rem 0.9375rem;
       border-radius: 8px;
-      border: 1px solid var(--border);
+      border: 1px solid var(--border-control);
       background: var(--surface);
       color: var(--text);
       font-family: inherit;
@@ -730,10 +789,12 @@ def render_app_html(
     .editor-area {{
       flex: 1;
       width: 100%;
+      max-width: 72ch;
+      margin-inline: auto;
       min-height: 220px;
       padding: 1rem;
       border-radius: 10px;
-      border: 1px solid var(--border);
+      border: 1px solid var(--border-control);
       background: var(--surface);
       color: var(--text);
       font-family: var(--font-ui);
@@ -742,6 +803,8 @@ def render_app_html(
       resize: none;
     }}
     .editor-area--code {{
+      max-width: none;
+      margin-inline: 0;
       font-family: var(--font-mono);
       font-size: 0.875rem;
       line-height: 1.55;
@@ -749,7 +812,7 @@ def render_app_html(
     .ledger-table {{
       width: 100%;
       border-collapse: collapse;
-      border: 1px solid var(--border);
+      border: 1px solid var(--border-subtle);
       border-radius: 8px;
       background: var(--surface);
       overflow: hidden;
@@ -759,7 +822,7 @@ def render_app_html(
     .ledger-table td {{
       padding: 0.625rem 0.75rem;
       text-align: start;
-      border-top: 1px solid var(--border);
+      border-top: 1px solid var(--border-subtle);
       font-size: 0.875rem;
     }}
     .ledger-table thead th {{
@@ -776,7 +839,7 @@ def render_app_html(
       flex-direction: column;
       gap: 0.5rem;
       padding: 0.75rem 0.875rem;
-      border: 1px solid var(--border);
+      border: 1px solid var(--border-subtle);
       border-radius: 8px;
       background: var(--surface);
     }}
@@ -785,13 +848,21 @@ def render_app_html(
       justify-content: space-between;
       align-items: center;
       min-height: 44px;
+      padding: 0 0.5rem;
+      border-radius: 6px;
       gap: 0.75rem;
       font-size: 0.875rem;
+      cursor: pointer;
+      transition: background-color 140ms var(--ease-out-quart);
+    }}
+    .pref-row:hover {{
+      background: var(--surface-alt);
     }}
     .pref-row input[type="checkbox"] {{
       width: 20px;
       height: 20px;
       accent-color: var(--accent);
+      cursor: pointer;
     }}
     .tab-strip {{
       display: flex;
@@ -803,7 +874,7 @@ def render_app_html(
       min-width: 44px;
       padding: 0.5rem 0.875rem;
       border-radius: 6px;
-      border: 1px solid var(--border);
+      border: 1px solid var(--border-control);
       background: var(--surface-alt);
       color: var(--text);
       font-family: inherit;
@@ -829,7 +900,7 @@ def render_app_html(
       margin: 0;
       padding: 1rem;
       border-radius: 10px;
-      border: 1px solid var(--border);
+      border: 1px solid var(--border-subtle);
       background: var(--surface);
       color: var(--text);
       font-family: var(--font-mono);
@@ -860,12 +931,15 @@ def render_app_html(
     .backdrop {{
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.52);
+      background: var(--backdrop);
       display: flex;
       align-items: center;
       justify-content: center;
       z-index: 50;
       padding: 1.5rem;
+    }}
+    .backdrop[hidden] {{
+      display: none;
     }}
     .error-dialog {{
       width: 100%;
@@ -875,7 +949,7 @@ def render_app_html(
       background: var(--danger-bg);
       border: 2px solid var(--danger);
       color: var(--text);
-      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.35);
+      box-shadow: var(--shadow);
     }}
     .error-dialog h2 {{
       margin: 0 0 0.5rem 0;
@@ -902,7 +976,7 @@ def render_app_html(
       padding: 1.5rem;
       border-radius: 12px;
       background: var(--surface);
-      border: 1px solid var(--border);
+      border: 1px solid var(--border-subtle);
       text-align: center;
     }}
     .spinner-card h2 {{
@@ -918,7 +992,7 @@ def render_app_html(
       height: 36px;
       margin: 0 auto 0.75rem auto;
       border-radius: 50%;
-      border: 4px solid var(--border);
+      border: 4px solid var(--border-subtle);
       border-top-color: var(--accent);
       animation: spin 900ms linear infinite;
     }}
@@ -939,7 +1013,7 @@ def render_app_html(
       border-radius: 10px;
       background: var(--surface);
       border: 2px solid var(--accent);
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+      box-shadow: var(--shadow);
     }}
     .clipped-modal h2 {{
       margin: 0 0 0.5rem 0;
@@ -959,7 +1033,7 @@ def render_app_html(
       .sidebar {{
         width: 100%;
         border-inline-end: none;
-        border-bottom: 1px solid var(--border);
+        border-bottom: 1px solid var(--border-subtle);
       }}
       .main-pane {{
         padding: 1rem;
@@ -975,7 +1049,7 @@ def render_app_html(
   </style>
 </head>
 <body>
-  <div id="app-shell" class="{shell_extra_class.strip()}">
+  <div id="app-shell" class="{shell_extra_class.strip()}"{shell_inert_attr}>
     <aside class="sidebar" aria-label="{escape(cfg.app_title)} Navigation">
       <div class="brand">{escape(cfg.app_title)}</div>
       {sidebar_top_cta}
@@ -1003,7 +1077,7 @@ def render_app_html(
   <script>
     window.__deskqaTargetActivated = false;
     window.__deskqaSecondaryClicked = false;
-    window.__deskqaDistractorClicked = null;{tab_script}
+    window.__deskqaDistractorClicked = null;{tab_script}{dialog_script}
   </script>
 </body>
 </html>

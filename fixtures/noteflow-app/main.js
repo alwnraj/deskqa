@@ -137,14 +137,18 @@ function handleSignal() {
 process.on("SIGTERM", handleSignal);
 process.on("SIGINT", handleSignal);
 
+function getWindowBackgroundColor() {
+  return nativeTheme.shouldUseDarkColors ? "#161513" : "#f6f4ef";
+}
+
 function createWindow() {
-  mainWindow = new BrowserWindow({
+  const win = new BrowserWindow({
     width: 1024,
     height: 720,
     minWidth: 480,
     minHeight: 420,
     title: "NoteFlow",
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#161513" : "#f6f4ef",
+    backgroundColor: getWindowBackgroundColor(),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -153,10 +157,21 @@ function createWindow() {
     },
   });
 
-  mainWindow.loadFile(path.join(__dirname, "index.html"));
+  mainWindow = win;
+  win.loadFile(path.join(__dirname, "index.html"));
 
-  mainWindow.on("closed", () => {
-    mainWindow = null;
+  const onNativeThemeUpdated = () => {
+    if (!win.isDestroyed()) {
+      win.setBackgroundColor(getWindowBackgroundColor());
+    }
+  };
+  nativeTheme.on("updated", onNativeThemeUpdated);
+
+  win.on("closed", () => {
+    nativeTheme.removeListener("updated", onNativeThemeUpdated);
+    if (mainWindow === win) {
+      mainWindow = null;
+    }
   });
 }
 

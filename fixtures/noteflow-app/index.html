@@ -27,8 +27,10 @@
         --bg-sidebar: #ede9e0;
         --bg-surface: #fcfbf8;
         --bg-surface-hover: #e3ddd1;
+        --bg-active-note: var(--bg-surface);
         --border-subtle: #cfc8b8;
-        --border-strong: #a69d8a;
+        --border-control: #7f7665;
+        --border-strong: #655d4f;
         --text-primary: #1c1a17;
         --text-secondary: #544e44;
         --accent: #184e77;
@@ -56,8 +58,10 @@
           --bg-sidebar: #1e1c19;
           --bg-surface: #26231f;
           --bg-surface-hover: #302c27;
+          --bg-active-note: #2d2924;
           --border-subtle: #3d3831;
-          --border-strong: #595247;
+          --border-control: #887f72;
+          --border-strong: #a3998b;
           --text-primary: #f3efe6;
           --text-secondary: #c2b9aa;
           --accent: #6cb2e2;
@@ -206,8 +210,9 @@
       }
 
       .note-item.active {
-        background: var(--bg-surface);
-        border-color: var(--border-subtle);
+        background: var(--bg-active-note);
+        border-color: var(--border-control);
+        border-inline-start: 3px solid var(--accent);
         box-shadow: var(--shadow-card);
       }
 
@@ -292,7 +297,7 @@
         min-height: 44px;
         min-width: 44px;
         padding: 0.5rem 1rem;
-        border: 1px solid var(--border-strong);
+        border: 1px solid var(--border-control);
         border-radius: var(--radius-md);
         background: var(--secondary-bg);
         color: var(--secondary-text);
@@ -309,6 +314,7 @@
 
       .btn-export:hover {
         background: var(--secondary-hover);
+        border-color: var(--border-strong);
       }
 
       .editor-container {
@@ -322,8 +328,10 @@
       .editor-textarea {
         flex: 1;
         width: 100%;
+        max-width: 72ch;
+        margin-inline: auto;
         min-height: 220px;
-        border: 1px solid var(--border-subtle);
+        border: 1px solid var(--border-control);
         border-radius: var(--radius-lg);
         padding: 1.25rem 1.375rem;
         font-family: var(--font-ui);
@@ -478,7 +486,7 @@
   </head>
   <body>
     <div id="app-shell" class="app-shell">
-      <aside class="sidebar" aria-label="Sidebar" aria-labelledby="notes-heading">
+      <aside class="sidebar" aria-label="Sidebar">
         <div class="sidebar-actions">
           <button
             id="new-note-btn"
@@ -534,7 +542,7 @@
           <h2 id="error-modal-title" class="modal-title">Export Failed: Disk Error</h2>
         </div>
         <p id="error-modal-desc" class="modal-desc">
-          Unable to write q4-plan.pdf to disk. The export operation has been aborted.
+          Unable to write the PDF to disk. The export operation has been aborted.
         </p>
         <div class="modal-actions">
           <button

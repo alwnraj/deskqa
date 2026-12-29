@@ -29,6 +29,7 @@
   const errorBackdropEl = document.getElementById("error-modal-backdrop");
   const errorModalEl = document.getElementById("error-modal");
   const errorTitleEl = document.getElementById("error-modal-title");
+  const errorDescEl = document.getElementById("error-modal-desc");
   const errorCloseBtn = document.getElementById("error-modal-close");
 
   /** @type {Map<number, { btn: HTMLButtonElement, titleSpan: HTMLSpanElement, previewSpan: HTMLSpanElement }>} */
@@ -150,10 +151,21 @@
     );
   }
 
-  function showErrorModal(message) {
+  function getExportFilename(exportPath) {
+    if (typeof exportPath !== "string" || exportPath.trim().length === 0) {
+      return "the PDF";
+    }
+    const parts = exportPath.trim().split(/[\\/]/).filter(Boolean);
+    return parts.length > 0 ? parts[parts.length - 1] : "the PDF";
+  }
+
+  function showErrorModal(message, exportPath) {
     lastFocusedBeforeModal =
       document.activeElement instanceof HTMLElement ? document.activeElement : exportPdfBtn;
     errorTitleEl.textContent = message || "Export Failed: Disk Error";
+    if (errorDescEl) {
+      errorDescEl.textContent = `Unable to write ${getExportFilename(exportPath)} to disk. The export operation has been aborted.`;
+    }
     appShellEl.inert = true;
     errorBackdropEl.hidden = false;
     errorCloseBtn.focus();
@@ -247,10 +259,13 @@
         content: active.content,
       });
       if (result && result.ok) {
-        setStatus("Exported q4-plan.pdf", "success");
+        setStatus(`Exported ${getExportFilename(result.path)}`, "success");
       } else {
         setStatus("Export Failed", "error");
-        showErrorModal((result && result.error) || "Export Failed: Disk Error");
+        showErrorModal(
+          (result && result.error) || "Export Failed: Disk Error",
+          result && result.path
+        );
       }
     } catch (err) {
       setStatus("Export Failed", "error");
