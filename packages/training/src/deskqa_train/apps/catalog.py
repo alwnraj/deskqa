@@ -59,6 +59,7 @@ class ThemePalette:
     accent: str
     accent_text: str
     danger: str
+    danger_text: str
     danger_bg: str
     font_size: str
     padding: str
@@ -66,49 +67,52 @@ class ThemePalette:
 
 THEME_PALETTES: dict[ThemeId, ThemePalette] = {
     "light_classic": ThemePalette(
-        bg="#f4f6f9",
-        sidebar_bg="#e9edf2",
-        surface="#ffffff",
-        surface_alt="#f8fafc",
-        border="#cbd5e1",
-        text="#0f172a",
-        muted="#475569",
-        accent="#2563eb",
-        accent_text="#ffffff",
-        danger="#dc2626",
-        danger_bg="#fef2f2",
-        font_size="14px",
-        padding="16px",
+        bg="#f5f3ee",
+        sidebar_bg="#eae6dc",
+        surface="#fcfbf8",
+        surface_alt="#f1eee7",
+        border="#cbc4b6",
+        text="#1b1916",
+        muted="#524c42",
+        accent="#1d4d72",
+        accent_text="#fcfbf8",
+        danger="#a91d22",
+        danger_text="#fcfbf8",
+        danger_bg="#fceaea",
+        font_size="1rem",
+        padding="1rem",
     ),
     "dark_compact": ThemePalette(
-        bg="#0f172a",
-        sidebar_bg="#1e293b",
-        surface="#172033",
-        surface_alt="#233046",
-        border="#334155",
-        text="#f1f5f9",
-        muted="#94a3b8",
-        accent="#38bdf8",
-        accent_text="#082f49",
-        danger="#f87171",
-        danger_bg="#3b1219",
-        font_size="13px",
-        padding="12px",
+        bg="#141619",
+        sidebar_bg="#1b1e23",
+        surface="#22262c",
+        surface_alt="#292e36",
+        border="#3b424d",
+        text="#eef0f3",
+        muted="#aab2be",
+        accent="#e09f3e",
+        accent_text="#18130a",
+        danger="#f28b82",
+        danger_text="#1a0909",
+        danger_bg="#3b1518",
+        font_size="0.9375rem",
+        padding="0.875rem",
     ),
     "high_contrast": ThemePalette(
-        bg="#000000",
-        sidebar_bg="#0a0a0a",
-        surface="#111111",
-        surface_alt="#1a1a1a",
-        border="#ffffff",
-        text="#ffffff",
-        muted="#e5e5e5",
+        bg="#050505",
+        sidebar_bg="#0d0d0d",
+        surface="#141414",
+        surface_alt="#1d1d1d",
+        border="#f5f5f5",
+        text="#fafaf7",
+        muted="#e4e4de",
         accent="#facc15",
-        accent_text="#000000",
-        danger="#ff4d4f",
-        danger_bg="#2b0000",
-        font_size="15px",
-        padding="18px",
+        accent_text="#050505",
+        danger="#ff6b6b",
+        danger_text="#050505",
+        danger_bg="#2e0707",
+        font_size="1rem",
+        padding="1.125rem",
     ),
     "warm_paper": ThemePalette(
         bg="#f7f3eb",
@@ -117,13 +121,14 @@ THEME_PALETTES: dict[ThemeId, ThemePalette] = {
         surface_alt="#f3ece0",
         border="#d6cbb8",
         text="#2d261e",
-        muted="#6b5f50",
-        accent="#b45309",
-        accent_text="#ffffff",
-        danger="#b91c1c",
-        danger_bg="#fdf2f2",
-        font_size="14px",
-        padding="16px",
+        muted="#5e5345",
+        accent="#9a4408",
+        accent_text="#fffdf8",
+        danger="#a61c1c",
+        danger_text="#fffdf8",
+        danger_bg="#fdf0f0",
+        font_size="1rem",
+        padding="1rem",
     ),
 }
 
@@ -143,12 +148,14 @@ class TargetDef:
 class TemplateConfig:
     template_id: TemplateId
     app_title: str
+    workspace_heading: str
     sidebar_heading: str
     list_aria_label: str
     distractor_items: tuple[str, ...]
     primary: TargetDef
     secondary: TargetDef
     editor_label: str
+    editor_is_code: bool
     sample_body: str
     error_title: str
     error_body: str
@@ -158,6 +165,7 @@ TEMPLATE_CONFIGS: dict[TemplateId, TemplateConfig] = {
     "notes_app": TemplateConfig(
         template_id="notes_app",
         app_title="MemoBook",
+        workspace_heading="Editorial Memo",
         sidebar_heading="NOTEBOOKS",
         list_aria_label="Notebook Entries",
         distractor_items=("Sprint Retro", "Architecture Memo", "Design Review"),
@@ -180,6 +188,7 @@ TEMPLATE_CONFIGS: dict[TemplateId, TemplateConfig] = {
             ancestors="AXWindow>AXWebArea",
         ),
         editor_label="Memo Editor",
+        editor_is_code=False,
         sample_body="Quarterly engineering priorities:\n- Reduce cold-start latency\n- Ship automated layout checks",
         error_title="Sync Interrupted: Storage Quota Exceeded",
         error_body="Unable to commit workspace snapshot because local storage reached its configured limit.",
@@ -187,6 +196,7 @@ TEMPLATE_CONFIGS: dict[TemplateId, TemplateConfig] = {
     "settings_app": TemplateConfig(
         template_id="settings_app",
         app_title="PrefsStudio",
+        workspace_heading="Runtime Preferences",
         sidebar_heading="CATEGORIES",
         list_aria_label="Preference Sections",
         distractor_items=("General", "Keybindings", "Diagnostics"),
@@ -209,6 +219,7 @@ TEMPLATE_CONFIGS: dict[TemplateId, TemplateConfig] = {
             ancestors="AXWindow>AXWebArea",
         ),
         editor_label="Custom Config JSON",
+        editor_is_code=True,
         sample_body='{\n  "telemetry": false,\n  "autoSaveIntervalMs": 1500\n}',
         error_title="Write Blocked: Read-Only Profile",
         error_body="Configuration directory is locked by an external administrator policy.",
@@ -216,6 +227,7 @@ TEMPLATE_CONFIGS: dict[TemplateId, TemplateConfig] = {
     "invoice_app": TemplateConfig(
         template_id="invoice_app",
         app_title="LedgerFlow",
+        workspace_heading="Client Statement #402",
         sidebar_heading="CLIENTS",
         list_aria_label="Client Accounts",
         distractor_items=("Acme Systems #402", "Northwind Co #403", "Globex Labs #404"),
@@ -238,6 +250,7 @@ TEMPLATE_CONFIGS: dict[TemplateId, TemplateConfig] = {
             ancestors="AXWindow>AXWebArea",
         ),
         editor_label="Billing Notes",
+        editor_is_code=False,
         sample_body="Net-30 settlement terms.\nIncludes platform onboarding and QA verification hours.",
         error_title="Submission Halted: Tax Service Unreachable",
         error_body="Ledger gateway timed out while validating regional tax rates.",
@@ -245,6 +258,7 @@ TEMPLATE_CONFIGS: dict[TemplateId, TemplateConfig] = {
     "workspace_app": TemplateConfig(
         template_id="workspace_app",
         app_title="TabForge",
+        workspace_heading="Workspace Console",
         sidebar_heading="PANELS",
         list_aria_label="Workspace Panels",
         distractor_items=("Overview", "Telemetry", "Console Logs"),
@@ -267,6 +281,7 @@ TEMPLATE_CONFIGS: dict[TemplateId, TemplateConfig] = {
             ancestors="AXWindow>AXWebArea",
         ),
         editor_label="Scratchpad",
+        editor_is_code=True,
         sample_body="Active cluster: us-west-local\nWorker threads: 4\nStatus: idle",
         error_title="Execution Failed: Worker Pool Exhausted",
         error_body="Cannot allocate additional pane context because maximum worker capacity is active.",
@@ -334,25 +349,27 @@ def render_app_html(
         has_bug = bug_category != "none"
         severity = _bug_severity(bug_category)
 
-    # Distractor list items (always inside role="list" so AX ancestor is AXWebArea>AXList)
+    # Distractor list items rendered inside semantic <ul>/<li> elements.
     distractors = list(cfg.distractor_items)
     if mode == "self_heal" and mutation_variant % 2 == 1:
         distractors = list(reversed(distractors)) + ["Archived Item"]
 
     distractor_buttons_html = "\n".join(
-        f'<button type="button" class="list-item-btn" '
+        f'<li><button type="button" class="list-item-btn" '
         f'id="item-{i}" aria-label="{escape(item)}" '
         f'onclick="window.__deskqaDistractorClicked = \'{escape(item)}\'">'
-        f"{escape(item)}</button>"
+        f"{escape(item)}</button></li>"
         for i, item in enumerate(distractors)
     )
 
-    # Determine layout placement for self-heal mutations (shifts button position by 70-180px)
+    # Determine layout placement for self-heal mutations (shifts button position by 70-180px).
     shift_px = 70 + (mutation_variant % 3) * 45
     sidebar_cta_at_bottom = mode == "self_heal" and (mutation_variant % 2 == 1)
+    cta_shift_y = shift_px if mode == "self_heal" else 0
+    toolbar_shift = shift_px if (mode == "self_heal" and target_key == "secondary") else 0
 
     target_disabled_attr = (
-        "disabled aria-disabled=\"true\" data-bug-target=\"true\""
+        'disabled aria-disabled="true" data-bug-target="true"'
         if (mode == "visual_bug" and actual_bug == "disabled_primary_cta")
         else 'data-heal-target="true"'
     )
@@ -372,7 +389,6 @@ def render_app_html(
         f"{escape(secondary_other.old_title)}</button>"
     )
 
-    # Assign placement depending on target_key & mutation_variant
     if target_key == "primary":
         sidebar_cta = primary_cta_html
         toolbar_cta = other_cta_html
@@ -380,15 +396,18 @@ def render_app_html(
         sidebar_cta = other_cta_html
         toolbar_cta = primary_cta_html
 
-    sidebar_top_cta = "" if sidebar_cta_at_bottom else f'<div class="cta-wrap" style="margin-top:{shift_px if mode == "self_heal" else 0}px">{sidebar_cta}</div>'
-    sidebar_bottom_cta = f'<div class="cta-wrap" style="margin-top:auto">{sidebar_cta}</div>' if sidebar_cta_at_bottom else ""
+    sidebar_top_cta = (
+        "" if sidebar_cta_at_bottom else f'<div class="cta-wrap cta-wrap--top">{sidebar_cta}</div>'
+    )
+    sidebar_bottom_cta = (
+        f'<div class="cta-wrap cta-wrap--bottom">{sidebar_cta}</div>'
+        if sidebar_cta_at_bottom
+        else ""
+    )
 
-    toolbar_shift = shift_px if (mode == "self_heal" and target_key == "secondary") else 0
-
-    # Bug overlays / defects
     bug_overlay_html = ""
     header_extra_html = ""
-    app_visibility_style = ""
+    shell_extra_class = ""
 
     if mode == "visual_bug":
         if actual_bug == "text_overlap":
@@ -402,7 +421,7 @@ def render_app_html(
             bug_overlay_html = (
                 '<div class="modal-clip-host">'
                 '<div class="clipped-modal" role="dialog" aria-label="Export Settings" data-bug-target="true">'
-                "<h3>Workspace Preferences Dialog</h3>"
+                "<h2>Workspace Preferences Dialog</h2>"
                 "<p>Configure advanced serialization options, destination directories, and retention limits for automated runs.</p>"
                 '<div class="modal-actions"><button type="button" class="primary-cta">Confirm Settings</button></div>'
                 "</div>"
@@ -412,8 +431,8 @@ def render_app_html(
             bug_overlay_html = (
                 '<div class="backdrop">'
                 '<div class="spinner-card" role="status" aria-label="Loading Workspace" data-bug-target="true">'
-                '<div class="spinner-ring"></div>'
-                "<h3>Loading Workspace...</h3>"
+                '<div class="spinner-ring" aria-hidden="true"></div>'
+                "<h2>Loading Workspace...</h2>"
                 "<p>Operation stalled for 45s. Waiting for background index.</p>"
                 "</div>"
                 "</div>"
@@ -422,7 +441,7 @@ def render_app_html(
             bug_overlay_html = (
                 '<div class="backdrop">'
                 '<div class="error-dialog" role="alertdialog" aria-label="Error Dialog" data-bug-target="true">'
-                f"<h3>{escape(cfg.error_title)}</h3>"
+                f"<h2>{escape(cfg.error_title)}</h2>"
                 f"<p>{escape(cfg.error_body)}</p>"
                 '<div class="modal-actions">'
                 '<button type="button" class="danger-btn" id="dismiss-err-btn" aria-label="Dismiss Error">Dismiss</button>'
@@ -431,17 +450,23 @@ def render_app_html(
                 "</div>"
             )
         elif actual_bug == "broken_layout_blank":
-            app_visibility_style = "opacity: 0; visibility: hidden;"
+            shell_extra_class = " app-shell--blank"
 
-    # Main content body per template for realistic visual diversity
+    editor_class = "editor-area editor-area--code" if cfg.editor_is_code else "editor-area"
+
     if template_id == "invoice_app":
         main_body_html = (
-            '<div class="ledger-table">'
-            '<div class="ledger-row ledger-head"><span>Description</span><span>Hours</span><span>Amount</span></div>'
-            '<div class="ledger-row"><span>Platform Engineering</span><span>40</span><span>$6,000.00</span></div>'
-            '<div class="ledger-row"><span>Automated QA Suite</span><span>16</span><span>$2,400.00</span></div>'
-            "</div>"
-            f'<textarea id="main-editor" class="editor-area" aria-label="{escape(cfg.editor_label)}">{escape(cfg.sample_body)}</textarea>'
+            '<table class="ledger-table" aria-label="Invoice Line Items">'
+            "<thead><tr>"
+            '<th scope="col">Description</th>'
+            '<th scope="col" class="num-col">Hours</th>'
+            '<th scope="col" class="num-col">Amount</th>'
+            "</tr></thead>"
+            "<tbody>"
+            '<tr><td>Platform Engineering</td><td class="num-col">40</td><td class="num-col">$6,000.00</td></tr>'
+            '<tr><td>Automated QA Suite</td><td class="num-col">16</td><td class="num-col">$2,400.00</td></tr>'
+            "</tbody></table>"
+            f'<textarea id="main-editor" class="{editor_class}" aria-label="{escape(cfg.editor_label)}">{escape(cfg.sample_body)}</textarea>'
         )
     elif template_id == "settings_app":
         main_body_html = (
@@ -449,136 +474,255 @@ def render_app_html(
             '<label class="pref-row"><span>Enable live layout verification</span><input type="checkbox" checked aria-label="Enable live layout verification" /></label>'
             '<label class="pref-row"><span>Hardware acceleration</span><input type="checkbox" checked aria-label="Hardware acceleration" /></label>'
             "</div>"
-            f'<textarea id="main-editor" class="editor-area" aria-label="{escape(cfg.editor_label)}">{escape(cfg.sample_body)}</textarea>'
+            f'<textarea id="main-editor" class="{editor_class}" aria-label="{escape(cfg.editor_label)}">{escape(cfg.sample_body)}</textarea>'
         )
     elif template_id == "workspace_app":
         main_body_html = (
             '<div class="tab-strip" role="tablist" aria-label="Open Views">'
-            '<button type="button" role="tab" class="tab-pill active" aria-selected="true">Primary Canvas</button>'
-            '<button type="button" role="tab" class="tab-pill" aria-selected="false">Diff Inspector</button>'
+            '<button type="button" role="tab" id="tab-primary" class="tab-pill active" aria-selected="true" aria-controls="panel-primary" tabindex="0">Primary Canvas</button>'
+            '<button type="button" role="tab" id="tab-diff" class="tab-pill" aria-selected="false" aria-controls="panel-diff" tabindex="-1">Diff Inspector</button>'
             "</div>"
-            f'<textarea id="main-editor" class="editor-area" aria-label="{escape(cfg.editor_label)}">{escape(cfg.sample_body)}</textarea>'
+            '<div id="panel-primary" class="tab-panel" role="tabpanel" aria-labelledby="tab-primary">'
+            f'<textarea id="main-editor" class="{editor_class}" aria-label="{escape(cfg.editor_label)}">{escape(cfg.sample_body)}</textarea>'
+            "</div>"
+            '<div id="panel-diff" class="tab-panel tab-panel--diff" role="tabpanel" aria-labelledby="tab-diff" hidden>'
+            "<pre class=\"diff-preview\">- worker_threads: 2\n+ worker_threads: 4\n  status: idle</pre>"
+            "</div>"
         )
     else:
         main_body_html = (
-            f'<textarea id="main-editor" class="editor-area" aria-label="{escape(cfg.editor_label)}">{escape(cfg.sample_body)}</textarea>'
+            f'<textarea id="main-editor" class="{editor_class}" aria-label="{escape(cfg.editor_label)}">{escape(cfg.sample_body)}</textarea>'
         )
+
+    tab_script = ""
+    if template_id == "workspace_app":
+        tab_script = """
+    (function () {
+      const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+      const panels = tabs.map((t) => document.getElementById(t.getAttribute('aria-controls')));
+      function activate(targetIndex) {
+        tabs.forEach((tab, idx) => {
+          const selected = idx === targetIndex;
+          tab.setAttribute('aria-selected', selected ? 'true' : 'false');
+          tab.setAttribute('tabindex', selected ? '0' : '-1');
+          tab.classList.toggle('active', selected);
+          if (panels[idx]) panels[idx].hidden = !selected;
+        });
+        tabs[targetIndex].focus();
+      }
+      tabs.forEach((tab, idx) => {
+        tab.addEventListener('click', () => activate(idx));
+        tab.addEventListener('keydown', (e) => {
+          if (e.key === 'ArrowRight') { e.preventDefault(); activate((idx + 1) % tabs.length); }
+          else if (e.key === 'ArrowLeft') { e.preventDefault(); activate((idx - 1 + tabs.length) % tabs.length); }
+          else if (e.key === 'Home') { e.preventDefault(); activate(0); }
+          else if (e.key === 'End') { e.preventDefault(); activate(tabs.length - 1); }
+        });
+      });
+    })();"""
 
     html = f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{escape(cfg.app_title)}</title>
   <style>
+    :root {{
+      --bg: {pal.bg};
+      --sidebar-bg: {pal.sidebar_bg};
+      --surface: {pal.surface};
+      --surface-alt: {pal.surface_alt};
+      --border: {pal.border};
+      --text: {pal.text};
+      --muted: {pal.muted};
+      --accent: {pal.accent};
+      --accent-text: {pal.accent_text};
+      --danger: {pal.danger};
+      --danger-text: {pal.danger_text};
+      --danger-bg: {pal.danger_bg};
+      --cta-shift-y: {cta_shift_y}px;
+      --toolbar-shift-x: {toolbar_shift}px;
+      --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+      --font-ui: "Avenir Next", "Segoe UI", "Helvetica Neue", ui-sans-serif, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+    }}
     * {{ box-sizing: border-box; }}
     html, body {{
       margin: 0;
       padding: 0;
       width: 100%;
-      height: 100%;
-      background: {pal.bg};
-      color: {pal.text};
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+      min-height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-ui);
       font-size: {pal.font_size};
-      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }}
+    :is(button, textarea, input):focus-visible {{
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
     }}
     #app-shell {{
       display: flex;
       width: 100%;
-      height: 100%;
-      {app_visibility_style}
+      min-height: 100vh;
+      height: 100dvh;
+    }}
+    .app-shell--blank {{
+      opacity: 0;
+      visibility: hidden;
     }}
     .sidebar {{
-      width: 260px;
-      background: {pal.sidebar_bg};
-      border-right: 1px solid {pal.border};
+      width: clamp(210px, 24vw, 272px);
+      background: var(--sidebar-bg);
+      border-inline-end: 1px solid var(--border);
       padding: {pal.padding};
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 0.75rem;
       flex-shrink: 0;
+      min-height: 0;
     }}
     .brand {{
-      font-size: 18px;
+      font-family: var(--font-display);
+      font-size: 1.25rem;
       font-weight: 700;
       letter-spacing: -0.02em;
     }}
+    .cta-wrap--top {{
+      margin-block-start: var(--cta-shift-y);
+    }}
+    .cta-wrap--bottom {{
+      margin-block-start: auto;
+    }}
     .section-label {{
-      font-size: 11px;
+      margin: 0.375rem 0 0;
+      font-size: 0.75rem;
       font-weight: 700;
-      color: {pal.muted};
+      color: var(--muted);
       letter-spacing: 0.08em;
-      margin-top: 6px;
+      text-transform: uppercase;
     }}
     .item-list {{
+      list-style: none;
+      margin: 0;
+      padding: 0;
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 0.375rem;
+      overflow-y: auto;
+      min-height: 0;
     }}
     .list-item-btn {{
-      text-align: left;
-      padding: 9px 11px;
+      width: 100%;
+      min-height: 44px;
+      min-width: 44px;
+      text-align: start;
+      padding: 0.625rem 0.75rem;
       border-radius: 7px;
-      border: 1px solid {pal.border};
-      background: {pal.surface_alt};
-      color: {pal.text};
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
       cursor: pointer;
-      font-size: 13px;
+      font-family: inherit;
+      font-size: 0.875rem;
+      transition: background-color 140ms var(--ease-out-quart), border-color 140ms var(--ease-out-quart);
+    }}
+    .list-item-btn:hover {{
+      background: var(--surface);
     }}
     .main-pane {{
       flex: 1;
       display: flex;
       flex-direction: column;
-      padding: 20px 24px;
-      gap: 16px;
+      padding: 1.25rem 1.5rem;
+      gap: 1rem;
       min-width: 0;
+      min-height: 0;
     }}
     .toolbar {{
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      padding-bottom: 12px;
-      border-bottom: 1px solid {pal.border};
+      flex-wrap: wrap;
+      gap: 0.75rem 1rem;
+      padding-bottom: 0.75rem;
+      border-bottom: 1px solid var(--border);
     }}
     .toolbar-left {{
       display: flex;
       align-items: center;
-      gap: 10px;
+      flex-wrap: wrap;
+      gap: 0.625rem;
+      min-width: 0;
+    }}
+    .toolbar-heading {{
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 1.25rem;
+      font-weight: 600;
+      line-height: 1.2;
+      color: var(--text);
+    }}
+    .toolbar-cta-wrap {{
+      margin-inline-end: var(--toolbar-shift-x);
     }}
     .status-pill {{
-      font-size: 12px;
-      padding: 3px 9px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 0.25rem 0.625rem;
       border-radius: 999px;
-      border: 1px solid {pal.border};
-      background: {pal.surface_alt};
-      color: {pal.muted};
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--muted);
+      white-space: nowrap;
     }}
     .primary-cta {{
       width: 100%;
-      padding: 10px 14px;
+      min-height: 44px;
+      min-width: 44px;
+      padding: 0.625rem 0.875rem;
       border-radius: 8px;
-      border: none;
-      background: {pal.accent};
-      color: {pal.accent_text};
+      border: 1px solid var(--accent);
+      background: var(--accent);
+      color: var(--accent-text);
+      font-family: inherit;
       font-weight: 600;
-      font-size: 14px;
+      font-size: 0.875rem;
       cursor: pointer;
+      transition: transform 120ms var(--ease-out-quart), opacity 140ms var(--ease-out-quart);
+    }}
+    .primary-cta:hover:not(:disabled) {{
+      opacity: 0.92;
+    }}
+    .primary-cta:active:not(:disabled),
+    .secondary-cta:active,
+    .danger-btn:active {{
+      transform: scale(0.985);
     }}
     .primary-cta:disabled {{
-      opacity: 0.35;
+      opacity: 0.4;
       cursor: not-allowed;
       filter: grayscale(60%);
     }}
     .secondary-cta {{
-      padding: 9px 15px;
+      min-height: 44px;
+      min-width: 44px;
+      padding: 0.5rem 0.9375rem;
       border-radius: 8px;
-      border: 1px solid {pal.border};
-      background: {pal.surface};
-      color: {pal.text};
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit;
       font-weight: 600;
-      font-size: 13px;
+      font-size: 0.875rem;
       cursor: pointer;
+      transition: background-color 140ms var(--ease-out-quart), transform 120ms var(--ease-out-quart);
+    }}
+    .secondary-cta:hover {{
+      background: var(--surface-alt);
     }}
     .toolbar .primary-cta {{
       width: auto;
@@ -586,84 +730,132 @@ def render_app_html(
     .editor-area {{
       flex: 1;
       width: 100%;
-      padding: 14px;
+      min-height: 220px;
+      padding: 1rem;
       border-radius: 10px;
-      border: 1px solid {pal.border};
-      background: {pal.surface};
-      color: {pal.text};
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 13px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: var(--font-ui);
+      font-size: 1rem;
+      line-height: 1.6;
       resize: none;
-      line-height: 1.5;
+    }}
+    .editor-area--code {{
+      font-family: var(--font-mono);
+      font-size: 0.875rem;
+      line-height: 1.55;
     }}
     .ledger-table {{
-      border: 1px solid {pal.border};
+      width: 100%;
+      border-collapse: collapse;
+      border: 1px solid var(--border);
       border-radius: 8px;
-      background: {pal.surface};
+      background: var(--surface);
       overflow: hidden;
+      font-variant-numeric: tabular-nums;
     }}
-    .ledger-row {{
-      display: grid;
-      grid-template-columns: 1fr 80px 120px;
-      padding: 9px 12px;
-      border-top: 1px solid {pal.border};
-      font-size: 13px;
+    .ledger-table th,
+    .ledger-table td {{
+      padding: 0.625rem 0.75rem;
+      text-align: start;
+      border-top: 1px solid var(--border);
+      font-size: 0.875rem;
     }}
-    .ledger-head {{
+    .ledger-table thead th {{
       border-top: none;
       font-weight: 700;
-      background: {pal.surface_alt};
+      background: var(--surface-alt);
+    }}
+    .ledger-table .num-col {{
+      text-align: end;
+      width: 110px;
     }}
     .prefs-card {{
       display: flex;
       flex-direction: column;
-      gap: 8px;
-      padding: 12px;
-      border: 1px solid {pal.border};
+      gap: 0.5rem;
+      padding: 0.75rem 0.875rem;
+      border: 1px solid var(--border);
       border-radius: 8px;
-      background: {pal.surface};
+      background: var(--surface);
     }}
     .pref-row {{
       display: flex;
       justify-content: space-between;
       align-items: center;
-      font-size: 13px;
+      min-height: 44px;
+      gap: 0.75rem;
+      font-size: 0.875rem;
+    }}
+    .pref-row input[type="checkbox"] {{
+      width: 20px;
+      height: 20px;
+      accent-color: var(--accent);
     }}
     .tab-strip {{
       display: flex;
-      gap: 8px;
+      flex-wrap: wrap;
+      gap: 0.5rem;
     }}
     .tab-pill {{
-      padding: 7px 12px;
+      min-height: 44px;
+      min-width: 44px;
+      padding: 0.5rem 0.875rem;
       border-radius: 6px;
-      border: 1px solid {pal.border};
-      background: {pal.surface_alt};
-      color: {pal.text};
-      font-size: 13px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.875rem;
+      cursor: pointer;
+      transition: background-color 140ms var(--ease-out-quart), border-color 140ms var(--ease-out-quart);
     }}
     .tab-pill.active {{
-      border-color: {pal.accent};
+      border-color: var(--accent);
+      background: var(--surface);
       font-weight: 700;
+    }}
+    .tab-panel {{
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }}
+    .tab-panel[hidden] {{
+      display: none;
+    }}
+    .diff-preview {{
+      margin: 0;
+      padding: 1rem;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 0.875rem;
+      line-height: 1.6;
+      overflow: auto;
     }}
     .overlap-banner {{
       position: relative;
-      padding: 10px 14px;
+      padding: 0.625rem 0.875rem;
       border-radius: 8px;
-      background: {pal.surface};
-      border: 1px solid {pal.danger};
+      background: var(--surface);
+      border: 1px solid var(--danger);
     }}
     .overlap-title {{
       display: block;
       font-weight: 700;
-      font-size: 16px;
+      font-size: 1rem;
     }}
     .overlap-collision {{
       display: block;
       margin-top: -15px;
       margin-left: 12px;
       font-weight: 700;
-      font-size: 15px;
-      color: {pal.danger};
+      font-size: 0.9375rem;
+      color: var(--danger);
     }}
     .backdrop {{
       position: fixed;
@@ -673,43 +865,62 @@ def render_app_html(
       align-items: center;
       justify-content: center;
       z-index: 50;
+      padding: 1.5rem;
     }}
     .error-dialog {{
-      width: 440px;
-      padding: 22px;
+      width: 100%;
+      max-width: 28rem;
+      padding: 1.375rem;
       border-radius: 12px;
-      background: {pal.danger_bg};
-      border: 2px solid {pal.danger};
-      color: {pal.text};
-      box-shadow: 0 20px 45px rgba(0,0,0,0.35);
+      background: var(--danger-bg);
+      border: 2px solid var(--danger);
+      color: var(--text);
+      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.35);
     }}
-    .error-dialog h3 {{
-      margin: 0 0 8px 0;
-      color: {pal.danger};
+    .error-dialog h2 {{
+      margin: 0 0 0.5rem 0;
+      font-family: var(--font-display);
+      font-size: 1.25rem;
+      color: var(--danger);
     }}
     .danger-btn {{
-      padding: 8px 16px;
+      min-height: 44px;
+      min-width: 44px;
+      padding: 0.5rem 1.125rem;
       border-radius: 6px;
       border: none;
-      background: {pal.danger};
-      color: #ffffff;
+      background: var(--danger);
+      color: var(--danger-text);
+      font-family: inherit;
+      font-size: 0.875rem;
       font-weight: 600;
+      cursor: pointer;
     }}
     .spinner-card {{
-      width: 340px;
-      padding: 24px;
+      width: 100%;
+      max-width: 22rem;
+      padding: 1.5rem;
       border-radius: 12px;
-      background: {pal.surface};
-      border: 1px solid {pal.border};
+      background: var(--surface);
+      border: 1px solid var(--border);
       text-align: center;
+    }}
+    .spinner-card h2 {{
+      margin: 0 0 0.5rem 0;
+      font-family: var(--font-display);
+      font-size: 1.125rem;
+    }}
+    @keyframes spin {{
+      to {{ transform: rotate(360deg); }}
     }}
     .spinner-ring {{
       width: 36px;
       height: 36px;
-      margin: 0 auto 12px auto;
+      margin: 0 auto 0.75rem auto;
       border-radius: 50%;
-      border: 4px solid {pal.border};
-      border-top-color: {pal.accent};
+      border: 4px solid var(--border);
+      border-top-color: var(--accent);
+      animation: spin 900ms linear infinite;
     }}
     .modal-clip-host {{
       position: fixed;
@@ -724,37 +935,63 @@ def render_app_html(
       position: relative;
       right: -115px;
       width: 380px;
-      padding: 20px;
+      padding: 1.25rem;
       border-radius: 10px;
-      background: {pal.surface};
-      border: 2px solid {pal.accent};
-      box-shadow: 0 12px 32px rgba(0,0,0,0.28);
+      background: var(--surface);
+      border: 2px solid var(--accent);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+    }}
+    .clipped-modal h2 {{
+      margin: 0 0 0.5rem 0;
+      font-family: var(--font-display);
+      font-size: 1.125rem;
     }}
     .modal-actions {{
-      margin-top: 14px;
+      margin-block-start: 0.875rem;
       display: flex;
       justify-content: flex-end;
+    }}
+    @media (max-width: 720px) {{
+      #app-shell {{
+        flex-direction: column;
+        height: auto;
+      }}
+      .sidebar {{
+        width: 100%;
+        border-inline-end: none;
+        border-bottom: 1px solid var(--border);
+      }}
+      .main-pane {{
+        padding: 1rem;
+      }}
+    }}
+    @media (prefers-reduced-motion: reduce) {{
+      *, *::before, *::after {{
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }}
     }}
   </style>
 </head>
 <body>
-  <div id="app-shell">
-    <aside class="sidebar">
+  <div id="app-shell" class="{shell_extra_class.strip()}">
+    <aside class="sidebar" aria-label="{escape(cfg.app_title)} Navigation">
       <div class="brand">{escape(cfg.app_title)}</div>
       {sidebar_top_cta}
-      <div class="section-label">{escape(cfg.sidebar_heading)}</div>
-      <div class="item-list" role="list" aria-label="{escape(cfg.list_aria_label)}">
+      <h2 class="section-label">{escape(cfg.sidebar_heading)}</h2>
+      <ul class="item-list" aria-label="{escape(cfg.list_aria_label)}">
         {distractor_buttons_html}
-      </div>
+      </ul>
       {sidebar_bottom_cta}
     </aside>
     <main class="main-pane">
       <header class="toolbar">
         <div class="toolbar-left">
-          <h1 style="margin:0;font-size:16px;">Active Workspace</h1>
-          <span id="status-pill" class="status-pill">Ready</span>
+          <h1 class="toolbar-heading">{escape(cfg.workspace_heading)}</h1>
+          <span id="status-pill" class="status-pill" aria-live="polite">Ready</span>
         </div>
-        <div style="margin-right:{toolbar_shift}px;">
+        <div class="toolbar-cta-wrap">
           {toolbar_cta}
         </div>
       </header>
@@ -766,7 +1003,7 @@ def render_app_html(
   <script>
     window.__deskqaTargetActivated = false;
     window.__deskqaSecondaryClicked = false;
-    window.__deskqaDistractorClicked = null;
+    window.__deskqaDistractorClicked = null;{tab_script}
   </script>
 </body>
 </html>

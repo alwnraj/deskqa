@@ -343,6 +343,14 @@ def write_eval_reports(report: dict[str, Any], out_dir: Path) -> tuple[Path, Pat
     return json_path, md_path
 
 
+def _format_artifact_path(path: Path, root: Path) -> str:
+    resolved = path.resolve()
+    resolved_root = root.resolve()
+    if resolved.is_relative_to(resolved_root):
+        return resolved.relative_to(resolved_root).as_posix()
+    return str(resolved)
+
+
 def run_benchmark(
     *,
     split: str = "test_ood",
@@ -352,7 +360,7 @@ def run_benchmark(
     limit: int | None = None,
     max_tokens: int = 512,
 ) -> dict[str, Any]:
-    root = find_repo_root()
+    root = find_repo_root().resolve()
     resolved_adapter = (adapter_path or (root / "artifacts" / "specialist-lora")).resolve()
     if not resolved_adapter.exists() or not (resolved_adapter / "adapters.safetensors").exists():
         raise FileNotFoundError(
@@ -373,21 +381,23 @@ def run_benchmark(
         rows=rows,
         max_tokens=max_tokens,
     )
+    adapter_label = _format_artifact_path(resolved_adapter, root)
+    spec_res["adapter_path"] = adapter_label
 
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "split": split,
         "num_samples": len(rows),
         "model": model,
-        "adapter_path": str(resolved_adapter),
+        "adapter_path": adapter_label,
         "base": base_res,
         "specialist": spec_res,
     }
     resolved_out = (out_dir or (root / "artifacts")).resolve()
     json_path, md_path = write_eval_reports(report, resolved_out)
     report["report_paths"] = {
-        "json": str(json_path),
-        "markdown": str(md_path),
+        "json": _format_artifact_path(json_path, root),
+        "markdown": _format_artifact_path(md_path, root),
     }
     return report
 

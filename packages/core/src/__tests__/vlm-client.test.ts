@@ -262,13 +262,54 @@ describe("VlmClient", () => {
       }) as unknown as typeof fetch;
 
       const client = new VlmClient({ fetchFn: unreachableFetch });
+      expect(client.getEndpointMetadata()).toEqual({
+        baseUrl: null,
+        model: null,
+      });
       await expect(
         client.triageVisualBug({ screenshotBuffer: SAMPLE_PNG })
       ).rejects.toThrow(/DESKQA_VLM_BASE_URL/);
+      expect(client.getEndpointMetadata()).toEqual({
+        baseUrl: null,
+        model: null,
+      });
     } finally {
       if (prevBase !== undefined) {
         process.env["DESKQA_VLM_BASE_URL"] = prevBase;
       }
     }
+  });
+
+  it("tracks endpoint metadata before resolution, after resolution, and when chat/completions returns HTTP error", async () => {
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const urlStr = String(url);
+      if (urlStr.endsWith("/models")) {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: "mlx-community/Qwen3.5-2B-4bit", loaded: true }],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("Internal Server Error", { status: 500 });
+    }) as unknown as typeof fetch;
+
+    const client = new VlmClient({
+      baseUrl: "http://127.0.0.1:8088/v1/",
+      fetchFn: fetchMock,
+    });
+    expect(client.getEndpointMetadata()).toEqual({
+      baseUrl: null,
+      model: null,
+    });
+
+    await expect(
+      client.triageVisualBug({ screenshotBuffer: SAMPLE_PNG })
+    ).rejects.toThrow(/HTTP 500/);
+
+    expect(client.getEndpointMetadata()).toEqual({
+      baseUrl: "http://127.0.0.1:8088/v1",
+      model: "mlx-community/Qwen3.5-2B-4bit",
+    });
   });
 });

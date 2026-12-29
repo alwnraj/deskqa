@@ -12,7 +12,7 @@ from deskqa_train.apps.catalog import (
     ThemeId,
     render_app_html,
 )
-from deskqa_train.playwright_session import PlaywrightDesktopSession
+from deskqa_train.playwright_session import BrowserDesktopSession
 from deskqa_train.schemas import GroundingAction
 
 
@@ -62,7 +62,7 @@ def get_self_heal_tasks() -> list[cb.Task]:
 
 
 @cb.setup_task(split="train")
-async def setup_self_heal(task_cfg: cb.Task, session: PlaywrightDesktopSession) -> None:
+async def setup_self_heal(task_cfg: cb.Task, session: BrowserDesktopSession) -> None:
     meta = dict(task_cfg.metadata or {})
     template_id: TemplateId = meta["template_id"]
     theme_id: ThemeId = meta["theme_id"]
@@ -123,7 +123,7 @@ async def setup_self_heal(task_cfg: cb.Task, session: PlaywrightDesktopSession) 
 
 
 @cb.solve_task(split="train")
-async def solve_self_heal(task_cfg: cb.Task, session: PlaywrightDesktopSession) -> None:
+async def solve_self_heal(task_cfg: cb.Task, session: BrowserDesktopSession) -> None:
     meta = dict(task_cfg.metadata or {})
     rt: dict[str, Any] = meta["_runtime"]
     pid = rt["pid"]
@@ -146,7 +146,7 @@ async def solve_self_heal(task_cfg: cb.Task, session: PlaywrightDesktopSession) 
 
 @cb.evaluate_task(split="train")
 async def evaluate_self_heal(
-    task_cfg: cb.Task, session: PlaywrightDesktopSession
+    task_cfg: cb.Task, session: BrowserDesktopSession
 ) -> list[float]:
     meta = dict(task_cfg.metadata or {})
     rt: dict[str, Any] = meta["_runtime"]

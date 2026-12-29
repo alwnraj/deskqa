@@ -20,6 +20,7 @@ Local-first macOS Desktop GUI QA agent CLI, stdio MCP server, and specialist VLM
 - `packages/mcp` (`@deskqa/mcp`): Stdio MCP server exposing `qa_run_suite`, `qa_inspect_failure`, `qa_author_test`, and `qa_approve_heal` with a `stdout` JSON-RPC guard.
 - `packages/training` (`deskqa-train`): Python `3.13` / `uv` synthetic data generator, RL reward functions, OOD split builder, MLX/CUDA trainers, local OpenAI-compatible server, and evaluator.
 - `contracts/schemas.md`: Frozen Zod & Pydantic v2 schema parity specification.
+- `GROUND_TRUTH.md`: Verified package versions, schemas, CLI/MCP reference, benchmark results, test commands, and environment-gated boundaries.
 - `fixtures/noteflow-app`: Real Electron (`45.8.2`) test fixture application.
 - `tests/`: Sample `.qa.yaml` suites (e.g. `tests/noteflow-export.qa.yaml`).
 
@@ -118,7 +119,7 @@ Flags:
 
 ### `deskqa run <qaYaml>`
 
-Execute a `.qa.yaml` suite and write `.qa-runs/<run_id>/summary.json` (plus screenshots, AX snapshots, and optional `.patch.json`). Exits `0` when `summary.status === "passed"`, otherwise `1`.
+Execute a `.qa.yaml` suite and write `.qa-runs/<run_id>/summary.json` and `events.ndjson` (plus screenshots, AX snapshots, and optional `.patch.json`). `summary.json` records `exit_code` (`0` when `status === "passed"`, `1` otherwise—matching the CLI process exit code), `vlm_base_url`, and `vlm_model` (`null` when `llm_calls === 0`), while `events.ndjson` logs `vlm_call` attempts (`grounding` / `visual_check`) and `run_finished` (`status`, `exit_code`, `llm_calls`, `vlm_base_url`, `vlm_model`).
 
 ```bash
 deskqa run tests/noteflow-export.qa.yaml \

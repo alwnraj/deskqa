@@ -295,3 +295,70 @@ class TestEvalBenchmark:
                 adapter_path=tmp_path / "missing",
                 out_dir=tmp_path,
             )
+
+    def test_run_benchmark_formats_repo_relative_vs_external_paths(
+        self, tmp_path: Path
+    ) -> None:
+        fake_repo = tmp_path / "repo"
+        repo_adapter = fake_repo / "artifacts" / "specialist-lora"
+        repo_adapter.mkdir(parents=True)
+        (repo_adapter / "adapters.safetensors").write_bytes(b"stub")
+        repo_artifacts = fake_repo / "artifacts"
+
+        ext_adapter = tmp_path / "external-lora"
+        ext_adapter.mkdir(parents=True)
+        (ext_adapter / "adapters.safetensors").write_bytes(b"stub")
+        ext_out = tmp_path / "external-out"
+
+        sample_metrics = eval_benchmark.aggregate_metrics([])
+
+        def fake_eval_rows(
+            *,
+            model_id: str,
+            adapter_path: Path | None,
+            rows: list[dict[str, object]],
+            max_tokens: int = 512,
+        ) -> dict[str, object]:
+            return {
+                "model": model_id,
+                "adapter_path": str(adapter_path) if adapter_path is not None else None,
+                "load_ms": 1.0,
+                "metrics": sample_metrics,
+                "samples": [],
+            }
+
+        with (
+            patch.object(eval_benchmark, "find_repo_root", return_value=fake_repo),
+            patch.object(eval_benchmark, "load_meta_split", return_value=[]),
+            patch.object(eval_benchmark, "evaluate_model_on_rows", side_effect=fake_eval_rows),
+        ):
+            repo_report = eval_benchmark.run_benchmark(
+                split="test_ood",
+                adapter_path=repo_adapter,
+                out_dir=repo_artifacts,
+            )
+            assert repo_report["adapter_path"] == "artifacts/specialist-lora"
+            assert repo_report["specialist"]["adapter_path"] == "artifacts/specialist-lora"
+            assert repo_report["report_paths"] == {
+                "json": "artifacts/eval-report.json",
+                "markdown": "artifacts/eval-report.md",
+            }
+            written_json = json.loads(
+                (repo_artifacts / "eval-report.json").read_text(encoding="utf-8")
+            )
+            assert written_json["adapter_path"] == "artifacts/specialist-lora"
+            assert written_json["specialist"]["adapter_path"] == "artifacts/specialist-lora"
+            written_md = (repo_artifacts / "eval-report.md").read_text(encoding="utf-8")
+            assert "**Specialist Adapter:** `artifacts/specialist-lora`" in written_md
+
+            ext_report = eval_benchmark.run_benchmark(
+                split="test_ood",
+                adapter_path=ext_adapter,
+                out_dir=ext_out,
+            )
+            assert ext_report["adapter_path"] == str(ext_adapter.resolve())
+            assert ext_report["specialist"]["adapter_path"] == str(ext_adapter.resolve())
+            assert ext_report["report_paths"] == {
+                "json": str((ext_out / "eval-report.json").resolve()),
+                "markdown": str((ext_out / "eval-report.md").resolve()),
+            }

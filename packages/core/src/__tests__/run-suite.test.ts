@@ -13,7 +13,12 @@ import {
 } from "@trycua/cua-driver";
 import sharp from "sharp";
 import { writeLockCache } from "../cache/lock-cache.js";
-import { buildStepInstruction, runSuite } from "../runner/run-suite.js";
+import {
+  buildStepInstruction,
+  fitCompactSummary,
+  runSuite,
+} from "../runner/run-suite.js";
+import { RunSummarySchema } from "../schema/cache.js";
 import { VlmClient } from "../vlm/client.js";
 
 function createTestSpec(dir: string, profileDir: string): string {
@@ -176,20 +181,62 @@ describe("runSuite", () => {
         },
       ]);
 
+      // Pass a pre-resolved VlmClient to verify 0-call runs never leak stale VLM metadata
+      const preResolvedVlm = new VlmClient({
+        baseUrl: "http://127.0.0.1:8088/v1",
+        model: "stale-model",
+        fetchFn: vi.fn(async () => {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content:
+                      '{"has_bug":false,"bug_category":"none","severity":"none","evidence_box":null,"reasoning":"clean"}',
+                  },
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }) as unknown as typeof fetch,
+      });
+      await preResolvedVlm.resolveEndpointAndModel();
+
       const res = await runSuite(specPath, {
         mode: "strict",
         cwd: tmpDir,
         driver,
+        vlmClient: preResolvedVlm,
       });
 
       expect(res.summary.mode).toBe("replay_strict");
       expect(res.summary.status).toBe("passed");
+      expect(res.summary.exit_code).toBe(0);
       expect(res.summary.llm_calls).toBe(0);
+      expect(res.summary.vlm_base_url).toBeNull();
+      expect(res.summary.vlm_model).toBeNull();
       expect(res.summary.tiers_used).toEqual(["element_background"]);
       expect(screenshotCalls.every((flag) => flag === 0)).toBe(true);
       expect(
         fs.readFileSync(res.summaryPath, "utf8").length
       ).toBeLessThanOrEqual(1800);
+
+      const events = fs
+        .readFileSync(path.join(res.runDir, "events.ndjson"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      const finishedEvent = events.find((e) => e["type"] === "run_finished");
+      expect(finishedEvent).toMatchObject({
+        type: "run_finished",
+        status: "passed",
+        exit_code: 0,
+        llm_calls: 0,
+        vlm_base_url: null,
+        vlm_model: null,
+      });
+      expect(events.some((e) => e["type"] === "vlm_call")).toBe(false);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -285,8 +332,43 @@ describe("runSuite", () => {
 
       expect(res.summary.mode).toBe("replay_with_heal");
       expect(res.summary.status).toBe("passed");
+      expect(res.summary.exit_code).toBe(0);
       expect(res.summary.llm_calls).toBe(2);
+      expect(res.summary.vlm_base_url).toBe("http://127.0.0.1:8088/v1");
+      expect(res.summary.vlm_model).toBe("test-vlm");
       expect(res.summary.tiers_used).toEqual(["vlm_tier3"]);
+
+      const events = fs
+        .readFileSync(path.join(res.runDir, "events.ndjson"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      const vlmCalls = events.filter((e) => e["type"] === "vlm_call");
+      expect(vlmCalls).toHaveLength(2);
+      expect(vlmCalls[0]).toMatchObject({
+        type: "vlm_call",
+        purpose: "grounding",
+        step_id: "click-primary",
+        ok: true,
+        vlm_base_url: "http://127.0.0.1:8088/v1",
+        vlm_model: "test-vlm",
+      });
+      expect(vlmCalls[1]).toMatchObject({
+        type: "vlm_call",
+        purpose: "visual_check",
+        assertion_id: "visual-ok",
+        ok: true,
+        vlm_base_url: "http://127.0.0.1:8088/v1",
+        vlm_model: "test-vlm",
+      });
+      expect(events.find((e) => e["type"] === "run_finished")).toMatchObject({
+        type: "run_finished",
+        status: "passed",
+        exit_code: 0,
+        llm_calls: 2,
+        vlm_base_url: "http://127.0.0.1:8088/v1",
+        vlm_model: "test-vlm",
+      });
       expect(res.summary.patch_path).toBeTruthy();
       expect(
         fs.existsSync(
@@ -350,7 +432,10 @@ describe("runSuite", () => {
       });
 
       expect(res.summary.status).toBe("failed");
+      expect(res.summary.exit_code).toBe(1);
       expect(res.summary.llm_calls).toBe(0);
+      expect(res.summary.vlm_base_url).toBeNull();
+      expect(res.summary.vlm_model).toBeNull();
       expect(res.summary.steps[0]?.ok).toBe(false);
       expect(
         fs.existsSync(path.join(res.runDir, "ax-snapshot-click-primary.json"))
@@ -404,5 +489,171 @@ describe("runSuite", () => {
     expect(instruction).toContain('title="Old Action"');
     expect(instruction).toContain("identifier=old-btn");
     expect(instruction).toContain("ancestors=AXGroup");
+  });
+
+  it("records failed vlm_call metadata for HTTP errors vs unreachable auto-discovery", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "deskqa-run-vlm-fail-"));
+    const profileDir = path.join(tmpDir, "profile");
+    const prevBase = process.env["DESKQA_VLM_BASE_URL"];
+    delete process.env["DESKQA_VLM_BASE_URL"];
+    try {
+      const specPath = createTestSpec(tmpDir, profileDir);
+      const { driver } = await makeMockDriverWithWindow([
+        {
+          elementIndex: 0n,
+          role: "AXButton",
+          depth: 0,
+          elementToken: "s1:0",
+          label: "Primary Action",
+        },
+      ]);
+
+      // Case 1: Reachable VLM endpoint resolves /models, then fails HTTP 500 on /chat/completions
+      const httpErrVlm = new VlmClient({
+        baseUrl: "http://127.0.0.1:8088/v1",
+        fetchFn: vi.fn(async (url: string | URL | Request) => {
+          if (String(url).endsWith("/models")) {
+            return new Response(
+              JSON.stringify({ data: [{ id: "resolved-test-model", loaded: true }] }),
+              { status: 200 }
+            );
+          }
+          return new Response("boom", { status: 500 });
+        }) as unknown as typeof fetch,
+      });
+
+      const httpErrRes = await runSuite(specPath, {
+        mode: "discover",
+        cwd: tmpDir,
+        driver,
+        vlmClient: httpErrVlm,
+      });
+      expect(httpErrRes.summary.status).toBe("failed");
+      expect(httpErrRes.summary.exit_code).toBe(1);
+      expect(httpErrRes.summary.llm_calls).toBe(2);
+      expect(httpErrRes.summary.vlm_base_url).toBe("http://127.0.0.1:8088/v1");
+      expect(httpErrRes.summary.vlm_model).toBe("resolved-test-model");
+
+      const httpErrEvents = fs
+        .readFileSync(path.join(httpErrRes.runDir, "events.ndjson"), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as Record<string, unknown>);
+      const errVlmCalls = httpErrEvents.filter((e) => e["type"] === "vlm_call");
+      expect(errVlmCalls).toHaveLength(2);
+      expect(errVlmCalls[0]).toMatchObject({
+        type: "vlm_call",
+        purpose: "grounding",
+        step_id: "click-primary",
+        ok: false,
+        vlm_base_url: "http://127.0.0.1:8088/v1",
+        vlm_model: "resolved-test-model",
+      });
+      expect(errVlmCalls[1]).toMatchObject({
+        type: "vlm_call",
+        purpose: "visual_check",
+        assertion_id: "visual-ok",
+        ok: false,
+        vlm_base_url: "http://127.0.0.1:8088/v1",
+        vlm_model: "resolved-test-model",
+      });
+
+      // Case 2: Unreachable auto-discovery leaves vlm_base_url and vlm_model null
+      const unreachableVlm = new VlmClient({
+        fetchFn: vi.fn(async () => {
+          throw new Error("ECONNREFUSED");
+        }) as unknown as typeof fetch,
+      });
+      const unreachableRes = await runSuite(specPath, {
+        mode: "discover",
+        cwd: tmpDir,
+        driver,
+        vlmClient: unreachableVlm,
+      });
+      expect(unreachableRes.summary.status).toBe("failed");
+      expect(unreachableRes.summary.exit_code).toBe(1);
+      expect(unreachableRes.summary.vlm_base_url).toBeNull();
+      expect(unreachableRes.summary.vlm_model).toBeNull();
+
+      const unreachableEvents = fs
+        .readFileSync(path.join(unreachableRes.runDir, "events.ndjson"), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as Record<string, unknown>);
+      const unreachableCalls = unreachableEvents.filter(
+        (e) => e["type"] === "vlm_call"
+      );
+      expect(unreachableCalls[0]).toMatchObject({
+        type: "vlm_call",
+        purpose: "grounding",
+        ok: false,
+        vlm_base_url: null,
+        vlm_model: null,
+      });
+    } finally {
+      if (prevBase !== undefined) {
+        process.env["DESKQA_VLM_BASE_URL"] = prevBase;
+      }
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("fitCompactSummary keeps pretty-printed summary.json <= 1800 bytes under adversarial input without corrupting patch_path", () => {
+    const adversarial = RunSummarySchema.parse({
+      run_id: "2026-12-29T00-00-00-000Z-abcdef",
+      suite: "adversarial-long-suite-name",
+      mode: "replay_with_heal",
+      status: "failed",
+      exit_code: 1,
+      duration_ms: 9876,
+      llm_calls: 2,
+      vlm_base_url: `https://vlm.internal.example.com/${"segment/".repeat(40)}v1`,
+      vlm_model: `org/very-long-specialist-model-name-${"x".repeat(160)}`,
+      tiers_used: ["element_background", "vlm_tier3"],
+      steps: [
+        { id: "step-1-open-editor", tier: "element_background", ok: true },
+        { id: "step-2-click-export", tier: "vlm_tier3", ok: true },
+      ],
+      assertions: [
+        {
+          id: "assert-1",
+          type: "file_exists",
+          ok: true,
+          detail: `File exists check detail: ${"a".repeat(250)}`,
+        },
+        {
+          id: "assert-2",
+          type: "file_size_min_bytes",
+          ok: true,
+          detail: `File size check detail: ${"b".repeat(250)}`,
+        },
+        {
+          id: "assert-3",
+          type: "process_alive",
+          ok: true,
+          detail: `Process alive detail: ${"c".repeat(250)}`,
+        },
+        {
+          id: "assert-4",
+          type: "visual_check",
+          ok: false,
+          detail: `Visual check failure detail: ${"d".repeat(250)}`,
+        },
+      ],
+      visual_bug: {
+        has_bug: true,
+        bug_category: "unexpected_error_dialog",
+        severity: "blocker",
+        evidence_box: [0.1, 0.2, 0.9, 0.8],
+        reasoning: `Detailed visual bug reasoning: ${"r".repeat(300)}`,
+      },
+      patch_path: ".qa-runs/2026-12-29T00-00-00-000Z-abcdef/adversarial-long-suite-name.patch.json",
+    });
+
+    const compacted = fitCompactSummary(adversarial);
+    RunSummarySchema.parse(compacted);
+    const prettyDisk = `${JSON.stringify(compacted, null, 2)}\n`;
+    expect(prettyDisk.length).toBeLessThanOrEqual(1800);
+    expect(compacted.patch_path).toBe(adversarial.patch_path);
   });
 });

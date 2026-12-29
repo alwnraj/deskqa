@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import sharp from "sharp";
-import { annotateScreenshot } from "../evidence/annotator.js";
+import {
+  annotateScreenshot,
+  pickReadableTextColor,
+} from "../evidence/annotator.js";
 
 describe("annotateScreenshot", () => {
   it("produces a valid PNG with matching dimensions with and without bounding boxes", async () => {
@@ -32,7 +35,7 @@ describe("annotateScreenshot", () => {
       {
         box: null,
         label: "ASSERTION FAILED: artifact-exists",
-        color: "#ef4444",
+        color: "#b91c1c",
       },
       {
         label: "HEALED: step-1",
@@ -46,5 +49,15 @@ describe("annotateScreenshot", () => {
     const metaBanner = await sharp(bannerOnly).metadata();
     expect(metaBanner.width).toBe(640);
     expect(metaBanner.height).toBe(480);
+  });
+
+  it("picks WCAG-readable foreground ink for light and dark badge fills", () => {
+    expect(pickReadableTextColor("#b91c1c")).toBe("#ffffff");
+    expect(pickReadableTextColor("#b45309")).toBe("#ffffff");
+    expect(pickReadableTextColor("#047857")).toBe("#ffffff");
+    expect(pickReadableTextColor("#f59e0b")).toBe("#111827");
+    expect(pickReadableTextColor("#facc15")).toBe("#111827");
+    expect(pickReadableTextColor("#111")).toBe("#ffffff");
+    expect(pickReadableTextColor("invalid")).toBe("#ffffff");
   });
 });

@@ -1,6 +1,6 @@
 "use strict";
 
-const { app, BrowserWindow, ipcMain } = require("electron");
+const { app, BrowserWindow, ipcMain, nativeTheme } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -141,15 +141,15 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1024,
     height: 720,
-    minWidth: 760,
-    minHeight: 540,
+    minWidth: 480,
+    minHeight: 420,
     title: "NoteFlow",
-    backgroundColor: "#f8fafc",
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#161513" : "#f6f4ef",
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 

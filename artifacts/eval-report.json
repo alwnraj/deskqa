@@ -1,19 +1,19 @@
 {
-  "generated_at": "2026-12-28T19:25:26.779390+00:00",
+  "generated_at": "2026-12-29T01:31:09.316243+00:00",
   "split": "test_ood",
   "num_samples": 14,
   "model": "mlx-community/Qwen3.5-2B-4bit",
-  "adapter_path": "/Users/AlwinRajkumar/Desktop/resume/deskqa/artifacts/specialist-lora",
+  "adapter_path": "artifacts/specialist-lora",
   "base": {
     "model": "mlx-community/Qwen3.5-2B-4bit",
     "adapter_path": null,
-    "load_ms": 1145.01,
+    "load_ms": 1590.49,
     "metrics": {
       "total": 14,
-      "schema_valid_count": 3,
-      "schema_valid_rate": 0.2143,
-      "overall_mean_reward": 0.0436,
-      "avg_latency_ms": 6319.95,
+      "schema_valid_count": 5,
+      "schema_valid_rate": 0.3571,
+      "overall_mean_reward": 0.1321,
+      "avg_latency_ms": 6414.65,
       "self_heal": {
         "count": 6,
         "schema_valid_rate": 0.3333,
@@ -22,10 +22,10 @@
       },
       "visual_bug": {
         "count": 8,
-        "schema_valid_rate": 0.125,
-        "has_bug_accuracy": 0.125,
-        "category_accuracy": 0.0,
-        "mean_reward": 0.0638
+        "schema_valid_rate": 0.375,
+        "has_bug_accuracy": 0.375,
+        "category_accuracy": 0.125,
+        "mean_reward": 0.2187
       }
     },
     "samples": [
@@ -39,10 +39,10 @@
         "exact_ax_index": null,
         "has_bug_match": null,
         "category_match": null,
-        "latency_ms": 7377.74,
+        "latency_ms": 6293.73,
         "parsed": null,
         "error": "Output did not contain valid JSON object.",
-        "raw_output": "{\n\"strategy\": \"pixel\",\n\"ax_index\": null,\n\"norm_x\": 0.0,\n\"norm_y\": 0.0,\n\"reasoning\": \"The target instruction specifies a button with title 'Issue Invoice' and role AXButton. The pruned accessibility tree shows AXButton 'Finalize Statement' at index 1. The semantic intent of 'Finalize Statement' aligns with the action of issuing an invoice, as it is the primary button for finalizing the document. The previous target specifies ancestors (AXWindow>AXWebArea), which is satisfied by the root of the tree. No other AXButton with the title 'Issue Invoice' exists in the tree, so 'Finalize Statement' is the closest match by semantic intent and role.\"\n}\n</think>\n\n{\"strategy\":\"pixel\",\"ax_index\":null,\"norm_x\":0.0,\"norm_y\":0.0,\"reasoning\":\"The target instruction specifies a button with title 'Issue Invoice' and role AXButton. The pruned accessibility tree shows AXButton 'Finalize Statement' at index 1. The semantic intent of 'Finalize Statement' aligns with the action of issuing an invoice, as it is the primary button for finalizing the document. The previous target specifies ancestors (AXWindow>AXWebArea), which is satisfied by the root of the tree. No other AXButton with the title 'Issue Invoice' exists in the tree, so 'Finalize Statement' is the closest match by semantic intent and role.\"}"
+        "raw_output": "{\n\"strategy\": \"pixel\",\n\"ax_index\": null,\n\"norm_x\": 0.0,\n\"norm_y\": 0.0,\n\"reasoning\": \"The target instruction specifies a button with title 'Issue Invoice' and ancestors AXWindow > AXWebArea. The pruned tree shows AXButton 'Add Line Item' at [9] with frame (886,19,115,44) and parent AXWindow > AXWebArea. The target title 'Issue Invoice' does not match the visible title 'Add Line Item'. The previous_target specifies ancestors AXWindow > AXWebArea, which is satisfied by the parent of [9]. Since no matching element exists in the tree, the strategy is 'pixel'. The coordinates for [9] are (886, 19) and (115, 44). Converting to [0.0, 1.0] range: x = 115/115 = 1.0, y = 19/115 = 0.1656...\n}\"\n}"
       },
       {
         "id": "sh-invoice_app-dark_compact-v1",
@@ -54,16 +54,10 @@
         "exact_ax_index": null,
         "has_bug_match": null,
         "category_match": null,
-        "latency_ms": 9096.63,
-        "parsed": {
-          "strategy": "pixel",
-          "ax_index": null,
-          "norm_x": 1027.0,
-          "norm_y": 20.0,
-          "reasoning": "The target instruction specifies a button with title 'Add Line Item' and role 'AXButton'. In the pruned accessibility tree, the button with this title is located at index [10], which has the description 'Append Row'. The description 'Append Row' is semantically equivalent to 'Add Line Item' in the context of the 'Active Workspace' (AXHeading) section, which is the parent container for the toolbar. Therefore, the target element is the AXButton at index [10]. The coordinates are normalized to [0.0, 1.0] as the element is not in the pruned tree."
-        },
-        "error": "2 validation errors for GroundingAction\nnorm_x\n  Input should be less than or equal to 1 [type=less_than_equal, input_value=1027.0, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/less_than_equal\nnorm_y\n  Input should be less than or equal to 1 [type=less_than_equal, input_value=20.0, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/less_than_equal",
-        "raw_output": "{\n\"strategy\": \"pixel\",\n\"ax_index\": null,\n\"norm_x\": 1027.0,\n\"norm_y\": 20.0,\n\"reasoning\": \"The target instruction specifies a button with title 'Add Line Item' and role 'AXButton'. In the pruned accessibility tree, the button with this title is located at index [10], which has the description 'Append Row'. The description 'Append Row' is semantically equivalent to 'Add Line Item' in the context of the 'Active Workspace' (AXHeading) section, which is the parent container for the toolbar. Therefore, the target element is the AXButton at index [10]. The coordinates are normalized to [0.0, 1.0] as the element is not in the pruned tree.\"\n}\n</think>\n\n```json\n{\"strategy\":\"pixel\",\"ax_index\":null,\"norm_x\":1027.0,\"norm_y\":20.0,\"reasoning\":\"The target instruction specifies a button with title 'Add Line Item' and role 'AXButton'. In the pruned accessibility tree, the button with this title is located at index [10], which has the description 'Append Row'. The description 'Append Row' is semantically equivalent to 'Add Line Item' in the context of the 'Active Workspace' (AXHeading) section, which is the parent container for the toolbar. Therefore, the target element is the AXButton at index [10]. The coordinates are normalized to [0.0, 1.0] as the element is not in the pruned tree.\"\n}\n```"
+        "latency_ms": 7865.32,
+        "parsed": null,
+        "error": "Output did not contain valid JSON object.",
+        "raw_output": "{\n\"strategy\": \"pixel\",\n\"ax_index\": null,\n\"norm_x\": 0.0,\n\"norm_y\": 0.0,\n\"reasoning\": \"The target instruction specifies a button with title 'Add Line Item' and role 'AXButton'. The pruned accessibility tree shows an AXButton at index 10 with the label 'Append Row' and description 'Toolbar button that appends a billable line item'. The semantic intent of 'Add Line Item' matches the description and role of the 'Append Row' button, which is the only interactive element in the tree that could fulfill this action. Therefore, the target is the 'Append Row' button.\"\n}\n</think>\n\n```json\n{\"strategy\":\"pixel\",\"ax_index\":null,\"norm_x\":0.0,\"norm_y\":0.0,\"reasoning\":\"The target instruction specifies a button with title 'Add Line Item' and role 'AXButton'. The pruned accessibility tree shows an AXButton at index 10 with the label 'Append Row' and description 'Toolbar button that appends a billable line item'. The semantic intent of 'Add Line Item' matches the description and role of the 'Append Row' button, which is the only interactive element in the tree that could fulfill this action. Therefore, the target is the 'Append Row' button.\"\n```"
       },
       {
         "id": "sh-invoice_app-dark_compact-v2",
@@ -75,16 +69,16 @@
         "exact_ax_index": false,
         "has_bug_match": null,
         "category_match": null,
-        "latency_ms": 10013.85,
+        "latency_ms": 7929.98,
         "parsed": {
           "strategy": "pixel",
           "ax_index": null,
           "norm_x": 0.0,
           "norm_y": 0.0,
-          "reasoning": "The target instruction specifies a primary button that finalizes and issues the client invoice. The pruned accessibility tree shows an AXButton with the title 'Issue Invoice' located at frame=(12,205,235,36). This button is positioned at the top of the main content area, below the 'Active Workspace' heading and above the 'Clients' section. It is the only button in the visible portion of the screen that matches the description of a primary action button for issuing an invoice. The 'Submit Invoice' button at [1] is a secondary button for a different purpose, and the 'Add Line Item' button at [9] is for adding new items, not issuing the invoice. Therefore, the 'Issue Invoice' button at [10] is the correct target."
+          "reasoning": "The target instruction specifies a primary button that finalizes and issues the client invoice. The pruned accessibility tree shows an AXButton with the title 'Submit Invoice' at index [1], which corresponds to the 'Issue Invoice' button described in the target. This button is located in the left sidebar area of the interface, below the 'Clients' heading and above the 'Client Accounts' list. The target instruction's 'previous_target' specifies ancestors as AXWindow>AXWebArea, which matches the bounding box of this button in the tree. Since the target is a primary action button for issuing the invoice, the correct action is to click this button. The bounding box coordinates for this button are approximately x=13, y=209, w=115, h=44."
         },
         "error": null,
-        "raw_output": "{\n\"strategy\": \"pixel\",\n\"ax_index\": null,\n\"norm_x\": 0.0,\n\"norm_y\": 0.0,\n\"reasoning\": \"The target instruction specifies a primary button that finalizes and issues the client invoice. The pruned accessibility tree shows an AXButton with the title 'Issue Invoice' located at frame=(12,205,235,36). This button is positioned at the top of the main content area, below the 'Active Workspace' heading and above the 'Clients' section. It is the only button in the visible portion of the screen that matches the description of a primary action button for issuing an invoice. The 'Submit Invoice' button at [1] is a secondary button for a different purpose, and the 'Add Line Item' button at [9] is for adding new items, not issuing the invoice. Therefore, the 'Issue Invoice' button at [10] is the correct target.\"\n}\n</think>\n\n```json\n{\"strategy\":\"pixel\",\"ax_index\":null,\"norm_x\":0.0,\"norm_y\":0.0,\"reasoning\":\"The target instruction specifies a primary button that finalizes and issues the client invoice. The pruned accessibility tree shows an AXButton with the title 'Issue Invoice' located at frame=(12,205,235,36). This button is positioned at the top of the main content area, below the 'Active Workspace' heading and above the 'Clients' section. It is the only button in the visible portion of the screen that matches the description of a primary action button for issuing an invoice. The 'Submit Invoice' button at [1] is a secondary button for a different purpose, and the 'Add Line Item' button at [9] is for adding new items, not issuing the invoice. Therefore, the 'Issue Invoice' button at [10] is the correct target.\"\n}\n```"
+        "raw_output": "{\n\"strategy\": \"pixel\",\n\"ax_index\": null,\n\"norm_x\": 0.0,\n\"norm_y\": 0.0,\n\"reasoning\": \"The target instruction specifies a primary button that finalizes and issues the client invoice. The pruned accessibility tree shows an AXButton with the title 'Submit Invoice' at index [1], which corresponds to the 'Issue Invoice' button described in the target. This button is located in the left sidebar area of the interface, below the 'Clients' heading and above the 'Client Accounts' list. The target instruction's 'previous_target' specifies ancestors as AXWindow>AXWebArea, which matches the bounding box of this button in the tree. Since the target is a primary action button for issuing the invoice, the correct action is to click this button. The bounding box coordinates for this button are approximately x=13, y=209, w=115, h=44.\"\n}"
       },
       {
         "id": "sh-workspace_app-warm_paper-v0",
@@ -96,16 +90,16 @@
         "exact_ax_index": null,
         "has_bug_match": null,
         "category_match": null,
-        "latency_ms": 5148.51,
+        "latency_ms": 7679.41,
         "parsed": {
           "strategy": "ax_index",
           "ax_index": 11,
-          "norm_x": 284.0,
-          "norm_y": 84.0,
-          "reasoning": "The target instruction specifies a button with title 'Open Tab' and role AXButton. The pruned tree shows AXButton 'Primary Canvas' at index 11 with the description 'Primary action button that opens a new workspace pane'. This matches the semantic intent of the target instruction, which is to open a new workspace pane. The previous_target specifies ancestors as AXWindow>AXWebArea, and AXButton 'Primary Canvas' is a child of AXTabGroup which is a child of AXWindow, satisfying the ancestor requirement."
+          "norm_x": 0.37,
+          "norm_y": 0.13,
+          "reasoning": "The target instruction specifies a button with title 'Open Tab' and role AXButton. The pruned accessibility tree shows AXTab 'Primary Canvas' (id=tab-primary) at index 11. This tab is located within AXTabGroup 'Open Views' (index 10), which is a parent container. The description 'Primary action button that opens a new workspace pane' aligns with the function of a tab in a tab group, which is the primary interactive element for opening a new view or pane. Therefore, the AXTab element is the correct interactive element to select."
         },
-        "error": "2 validation errors for GroundingAction\nnorm_x\n  Input should be less than or equal to 1 [type=less_than_equal, input_value=284.0, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/less_than_equal\nnorm_y\n  Input should be less than or equal to 1 [type=less_than_equal, input_value=84.0, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/less_than_equal",
-        "raw_output": "{\n\"strategy\": \"ax_index\",\n\"ax_index\": 11,\n\"norm_x\": 284.0,\n\"norm_y\": 84.0,\n\"reasoning\": \"The target instruction specifies a button with title 'Open Tab' and role AXButton. The pruned tree shows AXButton 'Primary Canvas' at index 11 with the description 'Primary action button that opens a new workspace pane'. This matches the semantic intent of the target instruction, which is to open a new workspace pane. The previous_target specifies ancestors as AXWindow>AXWebArea, and AXButton 'Primary Canvas' is a child of AXTabGroup which is a child of AXWindow, satisfying the ancestor requirement.\"\n}"
+        "error": "1 validation error for GroundingAction\n  Value error, norm_x and norm_y must be null when strategy is 'ax_index'. [type=value_error, input_value={'strategy': 'ax_index', ...ive element to select.\"}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error",
+        "raw_output": "{\"strategy\":\"ax_index\",\"ax_index\":11,\"norm_x\":0.37,\"norm_y\":0.13,\"reasoning\":\"The target instruction specifies a button with title 'Open Tab' and role AXButton. The pruned accessibility tree shows AXTab 'Primary Canvas' (id=tab-primary) at index 11. This tab is located within AXTabGroup 'Open Views' (index 10), which is a parent container. The description 'Primary action button that opens a new workspace pane' aligns with the function of a tab in a tab group, which is the primary interactive element for opening a new view or pane. Therefore, the AXTab element is the correct interactive element to select.\"}\n</think>\n\n```json\n{\"strategy\":\"ax_index\",\"ax_index\":11,\"norm_x\":0.37,\"norm_y\":0.13,\"reasoning\":\"The target instruction specifies a button with title 'Open Tab' and role AXButton. The pruned accessibility tree shows AXTab 'Primary Canvas' (id=tab-primary) at index 11. This tab is located within AXTabGroup 'Open Views' (index 10), which is a parent container. The description 'Primary action button that opens a new workspace pane' aligns with the function of a tab in a tab group, which is the primary interactive element for opening a new view or pane. Therefore, the AXTab element is the correct interactive element to select.\"}\n```"
       },
       {
         "id": "sh-workspace_app-warm_paper-v1",
@@ -117,16 +111,16 @@
         "exact_ax_index": false,
         "has_bug_match": null,
         "category_match": null,
-        "latency_ms": 7898.67,
+        "latency_ms": 6977.99,
         "parsed": {
           "strategy": "pixel",
           "ax_index": null,
           "norm_x": 0.0,
           "norm_y": 0.0,
-          "reasoning": "The target instruction specifies a role of AXButton with title 'Run Check' and ancestors AXWindow > AXWebArea. The pruned accessibility tree shows AXButton 'Trigger Scan' at index 10 within AXWindow > AXWebArea. The title 'Run Check' does not match the visible title 'Trigger Scan', and the role does not match. Therefore, the element must be identified by its pixel coordinates. The element is located at the top right of the main content area, below the 'Active Workspace' heading and above the 'Diff Inspector' tab. Based on the layout, the top right corner is approximately at x=1028 and y=20. Converting these to a [0.0, 1.0] coordinate system: x = 1028 / (227 - 16) \u2248 0.957, y = 20 / (21 - 16) = 2.0. However, since y=2.0 exceeds the maximum height of 1.0, the element is likely positioned at the very top edge. Adjusting for the top edge, y = 0.0. Thus, the pixel coordinates are approximately (0.957, 0.0)."
+          "reasoning": "The target instruction specifies a button with title 'Run Check' and role AXButton. The pruned accessibility tree shows AXButtons with titles 'Console Logs', 'Telemetry', 'Overview', 'Archived Item', and 'Open Tab'. None of these match the target title 'Run Check'. The AXButton with title 'Trigger Scan' (id=toolbar-trigger-scan) is the closest match semantically as it is a toolbar button, but its title does not match the target. Therefore, the target element does not exist in the tree, and the strategy must be 'pixel'."
         },
         "error": null,
-        "raw_output": "{\n\"strategy\": \"pixel\",\n\"ax_index\": null,\n\"norm_x\": 0.0,\n\"norm_y\": 0.0,\n\"reasoning\": \"The target instruction specifies a role of AXButton with title 'Run Check' and ancestors AXWindow > AXWebArea. The pruned accessibility tree shows AXButton 'Trigger Scan' at index 10 within AXWindow > AXWebArea. The title 'Run Check' does not match the visible title 'Trigger Scan', and the role does not match. Therefore, the element must be identified by its pixel coordinates. The element is located at the top right of the main content area, below the 'Active Workspace' heading and above the 'Diff Inspector' tab. Based on the layout, the top right corner is approximately at x=1028 and y=20. Converting these to a [0.0, 1.0] coordinate system: x = 1028 / (227 - 16) \u2248 0.957, y = 20 / (21 - 16) = 2.0. However, since y=2.0 exceeds the maximum height of 1.0, the element is likely positioned at the very top edge. Adjusting for the top edge, y = 0.0. Thus, the pixel coordinates are approximately (0.957, 0.0).\"\n}"
+        "raw_output": "{\n\"strategy\": \"pixel\",\n\"ax_index\": null,\n\"norm_x\": 0.0,\n\"norm_y\": 0.0,\n\"reasoning\": \"The target instruction specifies a button with title 'Run Check' and role AXButton. The pruned accessibility tree shows AXButtons with titles 'Console Logs', 'Telemetry', 'Overview', 'Archived Item', and 'Open Tab'. None of these match the target title 'Run Check'. The AXButton with title 'Trigger Scan' (id=toolbar-trigger-scan) is the closest match semantically as it is a toolbar button, but its title does not match the target. Therefore, the target element does not exist in the tree, and the strategy must be 'pixel'.\"\n}"
       },
       {
         "id": "sh-workspace_app-warm_paper-v2",
@@ -138,16 +132,16 @@
         "exact_ax_index": null,
         "has_bug_match": null,
         "category_match": null,
-        "latency_ms": 6994.19,
+        "latency_ms": 8314.55,
         "parsed": {
           "strategy": "ax_index",
           "ax_index": 11,
-          "norm_x": 284,
-          "norm_y": 84,
-          "reasoning": "The target instruction specifies a button with title 'Open Tab' and role AXButton. The pruned tree shows AXButton 'Launch Tab' at index 1 with id 'workspace-new-panel', which is semantically equivalent to the target button. The previous_target specifies ancestors AXWindow>AXWebArea, and the target button is located within the AXWindow>AXWebArea hierarchy. The AXButton 'Launch Tab' is the primary action button that opens a new workspace pane, matching the target instruction's description and role."
+          "norm_x": 296,
+          "norm_y": 93,
+          "reasoning": "The target instruction specifies a button with title 'Open Tab' and role AXButton. The pruned tree shows AXButton 'Launch Tab' at index 1 with id 'workspace-new-panel', which is semantically equivalent to the target button. The previous_target specifies ancestors AXWindow>AXWebArea, and the current AXButton is located within an AXWebArea (parent index 10), satisfying the ancestor requirement."
         },
-        "error": "2 validation errors for GroundingAction\nnorm_x\n  Input should be less than or equal to 1 [type=less_than_equal, input_value=284, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/less_than_equal\nnorm_y\n  Input should be less than or equal to 1 [type=less_than_equal, input_value=84, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/less_than_equal",
-        "raw_output": "{\n\"strategy\": \"ax_index\",\n\"ax_index\": 11,\n\"norm_x\": 284,\n\"norm_y\": 84,\n\"reasoning\": \"The target instruction specifies a button with title 'Open Tab' and role AXButton. The pruned tree shows AXButton 'Launch Tab' at index 1 with id 'workspace-new-panel', which is semantically equivalent to the target button. The previous_target specifies ancestors AXWindow>AXWebArea, and the target button is located within the AXWindow>AXWebArea hierarchy. The AXButton 'Launch Tab' is the primary action button that opens a new workspace pane, matching the target instruction's description and role.\"\n}"
+        "error": "2 validation errors for GroundingAction\nnorm_x\n  Input should be less than or equal to 1 [type=less_than_equal, input_value=296, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/less_than_equal\nnorm_y\n  Input should be less than or equal to 1 [type=less_than_equal, input_value=93, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/less_than_equal",
+        "raw_output": "{\n\"strategy\": \"ax_index\",\n\"ax_index\": 11,\n\"norm_x\": 296,\n\"norm_y\": 93,\n\"reasoning\": \"The target instruction specifies a button with title 'Open Tab' and role AXButton. The pruned tree shows AXButton 'Launch Tab' at index 1 with id 'workspace-new-panel', which is semantically equivalent to the target button. The previous_target specifies ancestors AXWindow>AXWebArea, and the current AXButton is located within an AXWebArea (parent index 10), satisfying the ancestor requirement.\"\n}"
       },
       {
         "id": "vb-invoice_app-dark_compact-none-0",
@@ -159,7 +153,7 @@
         "exact_ax_index": null,
         "has_bug_match": null,
         "category_match": null,
-        "latency_ms": 3367.1,
+        "latency_ms": 4254.02,
         "parsed": {
           "has_bug": false,
           "bug_category": "none",
@@ -167,7 +161,7 @@
           "evidence_box": null
         },
         "error": "1 validation error for VisualBugTriage\nreasoning\n  Field required [type=missing, input_value={'has_bug': False, 'bug_c...', 'evidence_box': None}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing",
-        "raw_output": "```json\n{\n  \"has_bug\": false,\n  \"bug_category\": \"none\",\n  \"severity\": \"none\",\n  \"evidence_box\": null\n}\n```"
+        "raw_output": "{\n  \"has_bug\": false,\n  \"bug_category\": \"none\",\n  \"severity\": \"none\",\n  \"evidence_box\": null\n}"
       },
       {
         "id": "vb-invoice_app-dark_compact-text_overlap-1",
@@ -179,20 +173,20 @@
         "exact_ax_index": null,
         "has_bug_match": null,
         "category_match": null,
-        "latency_ms": 4493.23,
+        "latency_ms": 5262.02,
         "parsed": {
           "has_bug": true,
           "bug_category": "text_overlap",
           "severity": "major",
           "evidence_box": [
-            0.0,
-            0.0,
-            0.975,
-            0.0
+            0.0141,
+            0.0141,
+            0.0141,
+            0.0141
           ]
         },
-        "error": "1 validation error for VisualBugTriage\nreasoning\n  Field required [type=missing, input_value={'has_bug': True, 'bug_ca... [0.0, 0.0, 0.975, 0.0]}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing",
-        "raw_output": "```json\n{\n  \"has_bug\": true,\n  \"bug_category\": \"text_overlap\",\n  \"severity\": \"major\",\n  \"evidence_box\": [\n    0.0,\n    0.0,\n    0.975,\n    0.0\n  ]\n}\n```"
+        "error": "1 validation error for VisualBugTriage\nreasoning\n  Field required [type=missing, input_value={'has_bug': True, 'bug_ca...0.0141, 0.0141, 0.0141]}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing",
+        "raw_output": "```json\n{\n  \"has_bug\": true,\n  \"bug_category\": \"text_overlap\",\n  \"severity\": \"major\",\n  \"evidence_box\": [\n    0.0141,\n    0.0141,\n    0.0141,\n    0.0141\n  ]\n}\n```"
       },
       {
         "id": "vb-invoice_app-dark_compact-none-2",
@@ -204,7 +198,7 @@
         "exact_ax_index": null,
         "has_bug_match": null,
         "category_match": null,
-        "latency_ms": 5168.68,
+        "latency_ms": 6588.72,
         "parsed": {
           "has_bug": false,
           "bug_category": "none",
@@ -220,11 +214,11 @@
         "template_id": "invoice_app",
         "theme_id": "dark_compact",
         "schema_valid": true,
-        "reward": 0.510322,
+        "reward": 0.51207,
         "exact_ax_index": null,
         "has_bug_match": true,
         "category_match": false,
-        "latency_ms": 4707.7,
+        "latency_ms": 5221.0,
         "parsed": {
           "has_bug": true,
           "bug_category": "broken_layout_blank",
@@ -232,13 +226,13 @@
           "evidence_box": [
             0.0,
             0.0,
-            0.98,
-            0.98
+            1.0,
+            1.0
           ],
-          "reasoning": "The screenshot shows a large portion of the application window is empty and unrendered. The main content area (where the invoice details and client list are displayed) is completely blank, with no visible content, text, or interactive UI elements within the main workspace area. This indicates a broken layout or blank unrendered window state."
+          "reasoning": "The screenshot shows a completely blank white area with no visible UI elements, controls, or content. This indicates the entire window is unrendered or blank, which is a major visual defect as it suggests the application failed to load or the window is empty."
         },
         "error": null,
-        "raw_output": "```json\n{\n  \"has_bug\": true,\n  \"bug_category\": \"broken_layout_blank\",\n  \"severity\": \"major\",\n  \"evidence_box\": [\n    0.0,\n    0.0,\n    0.98,\n    0.98\n  ],\n  \"reasoning\": \"The screenshot shows a large portion of the application window is empty and unrendered. The main content area (where the invoice details and client list are displayed) is completely blank, with no visible content, text, or interactive UI elements within the main workspace area. This indicates a broken layout or blank unrendered window state.\"\n}\n```"
+        "raw_output": "{\n  \"has_bug\": true,\n  \"bug_category\": \"broken_layout_blank\",\n  \"severity\": \"major\",\n  \"evidence_box\": [\n    0.0,\n    0.0,\n    1.0,\n    1.0\n  ],\n  \"reasoning\": \"The screenshot shows a completely blank white area with no visible UI elements, controls, or content. This indicates the entire window is unrendered or blank, which is a major visual defect as it suggests the application failed to load or the window is empty.\"\n}"
       },
       {
         "id": "vb-workspace_app-warm_paper-none-0",
@@ -250,7 +244,7 @@
         "exact_ax_index": null,
         "has_bug_match": null,
         "category_match": null,
-        "latency_ms": 3693.36,
+        "latency_ms": 4348.15,
         "parsed": {
           "has_bug": false,
           "bug_category": "none",
@@ -258,22 +252,33 @@
           "evidence_box": null
         },
         "error": "1 validation error for VisualBugTriage\nreasoning\n  Field required [type=missing, input_value={'has_bug': False, 'bug_c...', 'evidence_box': None}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing",
-        "raw_output": "```json\n{\n  \"has_bug\": false,\n  \"bug_category\": \"none\",\n  \"severity\": \"none\",\n  \"evidence_box\": null\n}\n```"
+        "raw_output": "{\n  \"has_bug\": false,\n  \"bug_category\": \"none\",\n  \"severity\": \"none\",\n  \"evidence_box\": null\n}"
       },
       {
         "id": "vb-workspace_app-warm_paper-text_overlap-1",
         "task_type": "visual_bug",
         "template_id": "workspace_app",
         "theme_id": "warm_paper",
-        "schema_valid": false,
-        "reward": 0.0,
+        "schema_valid": true,
+        "reward": 0.725,
         "exact_ax_index": null,
-        "has_bug_match": null,
-        "category_match": null,
-        "latency_ms": 10186.79,
-        "parsed": null,
-        "error": "Output did not contain valid JSON object.",
-        "raw_output": "```json\n{\n  \"has_bug\": true,\n  \"bug_category\": \"text_overlap\",\n  \"severity\": \"minor\",\n  \"evidence_box\": [\n    0.0,\n    0.0,\n    0.9833333333333334,\n    0.016666666666666664\n  ],\n  \"reasoning\": \"The text 'Ready' in the 'Active Workspace' header is clipped by the red border box. The visible portion is 'Ready', but the full text appears to be 'Ready' (which is correct) or 'Ready' (which is incorrect). The red border box starts at x=0.0 and ends at x=0.9833333333333334, which is the width of the 'Active Workspace' label. The text 'Ready' is fully contained within this box. However, the text 'Ready' is clipped by the red border box. The visible portion is 'Ready', but the full text appears to be 'Ready' (which is correct) or 'Ready' (which is incorrect). The red border box starts at x=0.0 and ends at x=0.9833333333333334, which is the width of the 'Active Workspace' label. The text 'Ready' is fully contained within this box. However, the text 'Ready' is clipped by the red border box. The visible portion is 'Ready', but the full text appears to be 'Ready' (which is correct) or 'Ready' (which is incorrect). The red border box starts at x=0.0 and ends at x=0.9833333333333334, which is the width of the 'Active Workspace' label. The text 'Ready' is fully contained within this box. However, the text 'Ready' is clipped by the red border box. The visible portion is 'Ready', but the full text appears to be 'Ready' (which is correct) or 'Ready' (which is incorrect). The red border box starts at x=0.0 and ends at x=0.9833333333333334, which is the width"
+        "has_bug_match": true,
+        "category_match": true,
+        "latency_ms": 5984.12,
+        "parsed": {
+          "has_bug": true,
+          "bug_category": "text_overlap",
+          "severity": "major",
+          "evidence_box": [
+            0.0,
+            0.0,
+            0.988,
+            0.012
+          ],
+          "reasoning": "The text 'CRITICAL OVERLAP' is visually overlapping with the text 'Draft Sync Summary v2.4' within the 'Workspace Console' panel. This indicates a layout or rendering bug where text elements are not properly separated or positioned, causing one to obscure the other."
+        },
+        "error": null,
+        "raw_output": "```json\n{\n  \"has_bug\": true,\n  \"bug_category\": \"text_overlap\",\n  \"severity\": \"major\",\n  \"evidence_box\": [\n    0.0,\n    0.0,\n    0.988,\n    0.012\n  ],\n  \"reasoning\": \"The text 'CRITICAL OVERLAP' is visually overlapping with the text 'Draft Sync Summary v2.4' within the 'Workspace Console' panel. This indicates a layout or rendering bug where text elements are not properly separated or positioned, causing one to obscure the other.\"\n}\n```"
       },
       {
         "id": "vb-workspace_app-warm_paper-none-2",
@@ -285,7 +290,7 @@
         "exact_ax_index": null,
         "has_bug_match": null,
         "category_match": null,
-        "latency_ms": 6413.83,
+        "latency_ms": 6803.81,
         "parsed": {
           "has_bug": false,
           "bug_category": "none",
@@ -300,12 +305,12 @@
         "task_type": "visual_bug",
         "template_id": "workspace_app",
         "theme_id": "warm_paper",
-        "schema_valid": false,
-        "reward": 0.0,
+        "schema_valid": true,
+        "reward": 0.512595,
         "exact_ax_index": null,
-        "has_bug_match": null,
-        "category_match": null,
-        "latency_ms": 3918.97,
+        "has_bug_match": true,
+        "category_match": false,
+        "latency_ms": 6282.29,
         "parsed": {
           "has_bug": true,
           "bug_category": "broken_layout_blank",
@@ -313,25 +318,26 @@
           "evidence_box": [
             0.0,
             0.0,
-            0.0,
-            0.0
-          ]
+            0.9833333333333334,
+            0.9833333333333334
+          ],
+          "reasoning": "The screenshot shows a large portion of the screen is empty (blank), with no visible interactive UI controls or content. The visible elements (left sidebar, top right button, and the modal dialog) are positioned at the top and left edges, leaving the center and right-middle areas completely blank. This indicates a broken layout or blank unrendered window, which is a blocker-level defect as it prevents the user from seeing the main workspace content."
         },
-        "error": "1 validation error for VisualBugTriage\nreasoning\n  Field required [type=missing, input_value={'has_bug': True, 'bug_ca...': [0.0, 0.0, 0.0, 0.0]}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing",
-        "raw_output": "```json\n{\n  \"has_bug\": true,\n  \"bug_category\": \"broken_layout_blank\",\n  \"severity\": \"major\",\n  \"evidence_box\": [\n    0.0,\n    0.0,\n    0.0,\n    0.0\n  ]\n}\n```"
+        "error": null,
+        "raw_output": "```json\n{\n  \"has_bug\": true,\n  \"bug_category\": \"broken_layout_blank\",\n  \"severity\": \"major\",\n  \"evidence_box\": [\n    0.0,\n    0.0,\n    0.9833333333333334,\n    0.9833333333333334\n  ],\n  \"reasoning\": \"The screenshot shows a large portion of the screen is empty (blank), with no visible interactive UI controls or content. The visible elements (left sidebar, top right button, and the modal dialog) are positioned at the top and left edges, leaving the center and right-middle areas completely blank. This indicates a broken layout or blank unrendered window, which is a blocker-level defect as it prevents the user from seeing the main workspace content.\"\n}\n```"
       }
     ]
   },
   "specialist": {
     "model": "mlx-community/Qwen3.5-2B-4bit",
-    "adapter_path": "/Users/AlwinRajkumar/Desktop/resume/deskqa/artifacts/specialist-lora",
-    "load_ms": 1137.72,
+    "adapter_path": "artifacts/specialist-lora",
+    "load_ms": 1460.67,
     "metrics": {
       "total": 14,
-      "schema_valid_count": 11,
-      "schema_valid_rate": 0.7857,
-      "overall_mean_reward": 0.7454,
-      "avg_latency_ms": 5473.47,
+      "schema_valid_count": 10,
+      "schema_valid_rate": 0.7143,
+      "overall_mean_reward": 0.7143,
+      "avg_latency_ms": 6551.03,
       "self_heal": {
         "count": 6,
         "schema_valid_rate": 1.0,
@@ -340,10 +346,10 @@
       },
       "visual_bug": {
         "count": 8,
-        "schema_valid_rate": 0.625,
-        "has_bug_accuracy": 0.625,
+        "schema_valid_rate": 0.5,
+        "has_bug_accuracy": 0.5,
         "category_accuracy": 0.5,
-        "mean_reward": 0.5545
+        "mean_reward": 0.5
       }
     },
     "samples": [
@@ -357,7 +363,7 @@
         "exact_ax_index": true,
         "has_bug_match": null,
         "category_match": null,
-        "latency_ms": 5127.7,
+        "latency_ms": 5295.66,
         "parsed": {
           "strategy": "ax_index",
           "ax_index": 1,
@@ -378,7 +384,7 @@
         "exact_ax_index": true,
         "has_bug_match": null,
         "category_match": null,
-        "latency_ms": 6564.23,
+        "latency_ms": 7155.69,
         "parsed": {
           "strategy": "ax_index",
           "ax_index": 10,
@@ -399,7 +405,7 @@
         "exact_ax_index": true,
         "has_bug_match": null,
         "category_match": null,
-        "latency_ms": 7173.21,
+        "latency_ms": 8781.51,
         "parsed": {
           "strategy": "ax_index",
           "ax_index": 1,
@@ -420,7 +426,7 @@
         "exact_ax_index": true,
         "has_bug_match": null,
         "category_match": null,
-        "latency_ms": 5336.42,
+        "latency_ms": 6544.36,
         "parsed": {
           "strategy": "ax_index",
           "ax_index": 1,
@@ -441,7 +447,7 @@
         "exact_ax_index": true,
         "has_bug_match": null,
         "category_match": null,
-        "latency_ms": 5766.57,
+        "latency_ms": 7333.44,
         "parsed": {
           "strategy": "ax_index",
           "ax_index": 10,
@@ -462,7 +468,7 @@
         "exact_ax_index": true,
         "has_bug_match": null,
         "category_match": null,
-        "latency_ms": 6882.55,
+        "latency_ms": 9682.2,
         "parsed": {
           "strategy": "ax_index",
           "ax_index": 1,
@@ -483,7 +489,7 @@
         "exact_ax_index": null,
         "has_bug_match": true,
         "category_match": true,
-        "latency_ms": 4085.04,
+        "latency_ms": 4763.2,
         "parsed": {
           "has_bug": false,
           "bug_category": "none",
@@ -504,21 +510,21 @@
         "exact_ax_index": null,
         "has_bug_match": null,
         "category_match": null,
-        "latency_ms": 5050.79,
+        "latency_ms": 6130.47,
         "parsed": {
           "has_bug": true,
           "bug_category": "text_overlap",
           "severity": "minor",
           "evidence_box": [
-            111,
-            111,
-            111,
-            111
+            0.1111,
+            0.1111,
+            0.1111,
+            0.1111
           ],
-          "reasoning": "Header status banner text overlaps adjacent lines."
+          "reasoning": "Header title lines overlap adjacent characters."
         },
-        "error": "4 validation errors for VisualBugTriage\nevidence_box.0\n  Input should be less than or equal to 1 [type=less_than_equal, input_value=111, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/less_than_equal\nevidence_box.1\n  Input should be less than or equal to 1 [type=less_than_equal, input_value=111, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/less_than_equal\nevidence_box.2\n  Input should be less than or equal to 1 [type=less_than_equal, input_value=111, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/less_than_equal\nevidence_box.3\n  Input should be less than or equal to 1 [type=less_than_equal, input_value=111, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/less_than_equal",
-        "raw_output": "{\"has_bug\":true,\"bug_category\":\"text_overlap\",\"severity\":\"minor\",\"evidence_box\":[111,111,111,111],\"reasoning\":\"Header status banner text overlaps adjacent lines.\"}"
+        "error": "1 validation error for VisualBugTriage\n  Value error, evidence_box must satisfy x1 < x2 and y1 < y2. [type=value_error, input_value={'has_bug': True, 'bug_ca...p adjacent characters.'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error",
+        "raw_output": "{\"has_bug\":true,\"bug_category\":\"text_overlap\",\"severity\":\"minor\",\"evidence_box\":[0.1111,0.1111,0.1111,0.1111],\"reasoning\":\"Header title lines overlap adjacent characters.\"}"
       },
       {
         "id": "vb-invoice_app-dark_compact-none-2",
@@ -530,7 +536,7 @@
         "exact_ax_index": null,
         "has_bug_match": true,
         "category_match": true,
-        "latency_ms": 6137.76,
+        "latency_ms": 7024.51,
         "parsed": {
           "has_bug": false,
           "bug_category": "none",
@@ -546,26 +552,26 @@
         "task_type": "visual_bug",
         "template_id": "invoice_app",
         "theme_id": "dark_compact",
-        "schema_valid": true,
-        "reward": 0.435869,
+        "schema_valid": false,
+        "reward": 0.0,
         "exact_ax_index": null,
-        "has_bug_match": true,
-        "category_match": false,
-        "latency_ms": 4210.29,
+        "has_bug_match": null,
+        "category_match": null,
+        "latency_ms": 4915.55,
         "parsed": {
           "has_bug": true,
-          "bug_category": "stuck_spinner",
+          "bug_category": "disabled_primary_cta",
           "severity": "minor",
           "evidence_box": [
-            0.0,
-            0.0,
-            1.0,
-            1.0
+            0.1111,
+            0.1111,
+            0.1111,
+            0.1111
           ],
-          "reasoning": "Stuck loading spinner is stuck over the workspace."
+          "reasoning": "Primary action button is disabled despite a clear call-to-action layout panel."
         },
-        "error": null,
-        "raw_output": "{\"has_bug\":true,\"bug_category\":\"stuck_spinner\",\"severity\":\"minor\",\"evidence_box\":[0.0,0.0,1.0,1.0],\"reasoning\":\"Stuck loading spinner is stuck over the workspace.\"}"
+        "error": "1 validation error for VisualBugTriage\n  Value error, evidence_box must satisfy x1 < x2 and y1 < y2. [type=value_error, input_value={'has_bug': True, 'bug_ca...o-action layout panel.'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error",
+        "raw_output": "{\"has_bug\":true,\"bug_category\":\"disabled_primary_cta\",\"severity\":\"minor\",\"evidence_box\":[0.1111,0.1111,0.1111,0.1111],\"reasoning\":\"Primary action button is disabled despite a clear call-to-action layout panel.\"}"
       },
       {
         "id": "vb-workspace_app-warm_paper-none-0",
@@ -577,7 +583,7 @@
         "exact_ax_index": null,
         "has_bug_match": true,
         "category_match": true,
-        "latency_ms": 4066.45,
+        "latency_ms": 4990.86,
         "parsed": {
           "has_bug": false,
           "bug_category": "none",
@@ -598,21 +604,21 @@
         "exact_ax_index": null,
         "has_bug_match": null,
         "category_match": null,
-        "latency_ms": 5197.64,
+        "latency_ms": 6196.11,
         "parsed": {
           "has_bug": true,
           "bug_category": "text_overlap",
           "severity": "minor",
           "evidence_box": [
-            111,
-            111,
-            989,
-            111
+            0.1711,
+            0.1711,
+            0.1711,
+            0.1711
           ],
-          "reasoning": "Header status banner text overlaps adjacent lines."
+          "reasoning": "Header status line shows overlapping text lines."
         },
-        "error": "4 validation errors for VisualBugTriage\nevidence_box.0\n  Input should be less than or equal to 1 [type=less_than_equal, input_value=111, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/less_than_equal\nevidence_box.1\n  Input should be less than or equal to 1 [type=less_than_equal, input_value=111, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/less_than_equal\nevidence_box.2\n  Input should be less than or equal to 1 [type=less_than_equal, input_value=989, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/less_than_equal\nevidence_box.3\n  Input should be less than or equal to 1 [type=less_than_equal, input_value=111, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/less_than_equal",
-        "raw_output": "{\"has_bug\":true,\"bug_category\":\"text_overlap\",\"severity\":\"minor\",\"evidence_box\":[111,111,989,111],\"reasoning\":\"Header status banner text overlaps adjacent lines.\"}"
+        "error": "1 validation error for VisualBugTriage\n  Value error, evidence_box must satisfy x1 < x2 and y1 < y2. [type=value_error, input_value={'has_bug': True, 'bug_ca...verlapping text lines.'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error",
+        "raw_output": "{\"has_bug\":true,\"bug_category\":\"text_overlap\",\"severity\":\"minor\",\"evidence_box\":[0.1711,0.1711,0.1711,0.1711],\"reasoning\":\"Header status line shows overlapping text lines.\"}"
       },
       {
         "id": "vb-workspace_app-warm_paper-none-2",
@@ -624,7 +630,7 @@
         "exact_ax_index": null,
         "has_bug_match": true,
         "category_match": true,
-        "latency_ms": 6322.85,
+        "latency_ms": 7709.03,
         "parsed": {
           "has_bug": false,
           "bug_category": "none",
@@ -645,21 +651,21 @@
         "exact_ax_index": null,
         "has_bug_match": null,
         "category_match": null,
-        "latency_ms": 4707.08,
+        "latency_ms": 5191.8,
         "parsed": {
           "has_bug": true,
-          "bug_category": "stuck_spinner",
+          "bug_category": "disabled_primary_cta",
           "severity": "minor",
           "evidence_box": [
-            0.6111,
-            0.4111,
-            0.3889,
-            0.6111
+            0.1111,
+            0.1111,
+            0.1111,
+            0.1111
           ],
-          "reasoning": "Stuck spinner overlay is stuck over the workspace."
+          "reasoning": "Primary CTA button is disabled despite the status bar indicating a ready state."
         },
-        "error": "1 validation error for VisualBugTriage\n  Value error, evidence_box must satisfy x1 < x2 and y1 < y2. [type=value_error, input_value={'has_bug': True, 'bug_ca...ck over the workspace.'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error",
-        "raw_output": "{\"has_bug\":true,\"bug_category\":\"stuck_spinner\",\"severity\":\"minor\",\"evidence_box\":[0.6111,0.4111,0.3889,0.6111],\"reasoning\":\"Stuck spinner overlay is stuck over the workspace.\"}"
+        "error": "1 validation error for VisualBugTriage\n  Value error, evidence_box must satisfy x1 < x2 and y1 < y2. [type=value_error, input_value={'has_bug': True, 'bug_ca...icating a ready state.'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error",
+        "raw_output": "{\"has_bug\":true,\"bug_category\":\"disabled_primary_cta\",\"severity\":\"minor\",\"evidence_box\":[0.1111,0.1111,0.1111,0.1111],\"reasoning\":\"Primary CTA button is disabled despite the status bar indicating a ready state.\"}"
       }
     ]
   }

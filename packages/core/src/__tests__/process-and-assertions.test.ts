@@ -175,3 +175,38 @@ describe("evaluateDeterministicAssertions", () => {
     }
   });
 });
+
+describe("fixture UI accessibility, theming, and DOM performance", () => {
+  it("enforces dark mode, modal inert/Escape trap, aria-current, sandbox, and in-place list updates", () => {
+    const repoRoot = path.resolve(import.meta.dirname, "../../../..");
+    const appDir = path.join(repoRoot, "fixtures", "noteflow-app");
+    const html = fs.readFileSync(path.join(appDir, "index.html"), "utf8");
+    const renderer = fs.readFileSync(path.join(appDir, "renderer.js"), "utf8");
+    const mainJs = fs.readFileSync(path.join(appDir, "main.js"), "utf8");
+
+    expect(html).toContain("prefers-color-scheme: dark");
+    expect(html).toContain(":focus-visible");
+    expect(html).toContain("prefers-reduced-motion: reduce");
+    expect(html).toContain("min-height: 44px;");
+    expect(html).toContain('<h2 id="notes-heading"');
+    expect(html).toContain('aria-label="Editor Workspace"');
+    expect(html).toContain('id="app-shell"');
+    expect(html).not.toContain("sidebar-brand");
+
+    expect(renderer).toContain('setAttribute("aria-current", "true")');
+    expect(renderer).toContain("appShellEl.inert = true");
+    expect(renderer).toContain("appShellEl.inert = false");
+    expect(renderer).toContain('event.key === "Escape"');
+    expect(renderer).toContain("updateNoteListItemInPlace");
+    expect(renderer).toContain("derivePreview");
+
+    const inputMatch = renderer.match(
+      /editorEl\.addEventListener\("input",\s*\(\)\s*=>\s*\{([\s\S]*?)\}\);/
+    );
+    expect(inputMatch).not.toBeNull();
+    expect(inputMatch?.[1]).not.toContain("renderNoteList(");
+
+    expect(mainJs).toContain("sandbox: true");
+    expect(mainJs).toContain("nativeTheme.shouldUseDarkColors");
+  });
+});

@@ -22,6 +22,44 @@ function clamp01(n: number): number {
   return Math.min(1, Math.max(0, n));
 }
 
+function relativeLuminance(hexColor: string): number | null {
+  const cleaned = hexColor.trim().replace(/^#/, "");
+  const expanded =
+    cleaned.length === 3
+      ? cleaned
+          .split("")
+          .map((ch) => ch + ch)
+          .join("")
+      : cleaned;
+  if (!/^[0-9a-fA-F]{6}$/.test(expanded)) {
+    return null;
+  }
+  const r = parseInt(expanded.slice(0, 2), 16) / 255;
+  const g = parseInt(expanded.slice(2, 4), 16) / 255;
+  const b = parseInt(expanded.slice(4, 6), 16) / 255;
+  const toLinear = (c: number) =>
+    c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+}
+
+function contrastRatio(lumA: number, lumB: number): number {
+  const light = Math.max(lumA, lumB);
+  const dark = Math.min(lumA, lumB);
+  return (light + 0.05) / (dark + 0.05);
+}
+
+export function pickReadableTextColor(bgHex: string): string {
+  const bgLum = relativeLuminance(bgHex);
+  if (bgLum === null) {
+    return "#ffffff";
+  }
+  const whiteLum = 1.0;
+  const darkLum = relativeLuminance("#111827") ?? 0.008;
+  return contrastRatio(bgLum, darkLum) > contrastRatio(bgLum, whiteLum)
+    ? "#111827"
+    : "#ffffff";
+}
+
 export async function annotateScreenshot(
   pngBuffer: Buffer,
   annotations: ScreenshotAnnotation[]
@@ -39,11 +77,13 @@ export async function annotateScreenshot(
   let bannerY = 12;
 
   for (const ann of annotations) {
-    const color = ann.color ?? "#ef4444";
-    const safeLabel = escapeXml(ann.label.slice(0, 96));
+    const color = ann.color ?? "#b91c1c";
+    const textColor = pickReadableTextColor(color);
+    const rawLabel = ann.label.slice(0, 96);
+    const safeLabel = escapeXml(rawLabel);
     const pillWidth = Math.min(
       width - 24,
-      Math.max(120, safeLabel.length * 8 + 20)
+      Math.max(72, Math.ceil(rawLabel.length * 7.3 + 20))
     );
     const pillHeight = 24;
 
@@ -62,14 +102,14 @@ export async function annotateScreenshot(
       svgParts.push(
         `<rect x="${x1}" y="${y1}" width="${bw}" height="${bh}" fill="${color}" fill-opacity="0.14" stroke="${color}" stroke-width="3" rx="4" />`,
         `<rect x="${labelX}" y="${labelY}" width="${pillWidth}" height="${pillHeight}" fill="${color}" rx="4" />`,
-        `<text x="${labelX + 10}" y="${labelY + 16}" font-family="sans-serif" font-size="13" font-weight="bold" fill="#ffffff">${safeLabel}</text>`
+        `<text x="${labelX + 10}" y="${labelY + 16}" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="${textColor}">${safeLabel}</text>`
       );
     } else {
       const bx = 12;
       const by = Math.min(bannerY, Math.max(4, height - pillHeight - 4));
       svgParts.push(
-        `<rect x="${bx}" y="${by}" width="${pillWidth}" height="${pillHeight}" fill="${color}" fill-opacity="0.92" rx="4" />`,
-        `<text x="${bx + 10}" y="${by + 16}" font-family="sans-serif" font-size="13" font-weight="bold" fill="#ffffff">${safeLabel}</text>`
+        `<rect x="${bx}" y="${by}" width="${pillWidth}" height="${pillHeight}" fill="${color}" fill-opacity="0.94" rx="4" />`,
+        `<text x="${bx + 10}" y="${by + 16}" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="${textColor}">${safeLabel}</text>`
       );
       bannerY += pillHeight + 8;
     }

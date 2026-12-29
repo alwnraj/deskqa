@@ -53,13 +53,24 @@ def _save_annotated_preview(
         x2 = int(round(box[2] * w))
         y2 = int(round(box[3] * h))
         draw.rectangle([x1, y1, x2, y2], outline=color + (255,), width=4)
-        tag_y = max(4, y1 - 24)
-        tag_w = min(w - x1 - 4, max(160, len(label) * 7 + 16))
-        draw.rectangle([x1, tag_y, x1 + tag_w, tag_y + 22], fill=color + (235,))
-        draw.text((x1 + 6, tag_y + 5), label, fill=(255, 255, 255, 255))
+        bbox = draw.textbbox((0, 0), label)
+        tw = bbox[2] - bbox[0]
+        th = bbox[3] - bbox[1]
+        pad_x, pad_y = 8, 5
+        tag_w = min(w - x1 - 4, tw + pad_x * 2)
+        tag_h = th + pad_y * 2
+        tag_y = max(4, y1 - tag_h - 4)
+        draw.rectangle([x1, tag_y, x1 + tag_w, tag_y + tag_h], fill=color + (245,))
+        draw.text((x1 + pad_x - bbox[0], tag_y + pad_y - bbox[1]), label, fill=(255, 255, 255, 255))
     else:
-        draw.rectangle([12, 12, min(w - 12, 460), 42], fill=color + (235,))
-        draw.text((20, 20), label, fill=(255, 255, 255, 255))
+        bbox = draw.textbbox((0, 0), label)
+        tw = bbox[2] - bbox[0]
+        th = bbox[3] - bbox[1]
+        pad_x, pad_y = 10, 6
+        tag_w = min(w - 24, tw + pad_x * 2)
+        tag_h = th + pad_y * 2
+        draw.rectangle([12, 12, 12 + tag_w, 12 + tag_h], fill=color + (245,))
+        draw.text((12 + pad_x - bbox[0], 12 + pad_y - bbox[1]), label, fill=(255, 255, 255, 255))
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path, format="PNG")
@@ -138,7 +149,7 @@ async def _run_generation(*, smoke: bool, repo_root: Path) -> dict[str, Any]:
                             p,
                             box=tuple(rt["target_norm_box"]),
                             label=f"SELF-HEAL ax={rt['oracle_action']['ax_index']} ({meta['template_id']})",
-                            color=(37, 99, 235),
+                            color=(29, 77, 114),
                         )
                         previews_written["preview_self_heal"] = str(p)
 
@@ -150,7 +161,7 @@ async def _run_generation(*, smoke: bool, repo_root: Path) -> dict[str, Any]:
                             p,
                             box=tuple(rt["target_norm_box"]),
                             label=f"{meta['template_id']} / {meta['theme_id']}",
-                            color=(16, 185, 129),
+                            color=(4, 120, 87),
                         )
                         previews_written[tpl_key] = str(p)
             finally:
@@ -213,7 +224,7 @@ async def _run_generation(*, smoke: bool, repo_root: Path) -> dict[str, Any]:
                             p,
                             box=tuple(triage["evidence_box"]),
                             label=f"BUG: {triage['bug_category']} ({triage['severity']})",
-                            color=(220, 38, 38),
+                            color=(185, 28, 28),
                         )
                         previews_written["preview_visual_bug"] = str(p)
             finally:
