@@ -4,7 +4,6 @@ import path from "node:path";
 import YAML from "yaml";
 import type { CuaDriverLike } from "@trycua/cua-driver";
 import { DriverAdapter } from "../driver/adapter.js";
-import type { PrunedAxElement } from "../driver/ax-pruner.js";
 import {
   launchManagedProcess,
   type ManagedProcess,
@@ -15,6 +14,7 @@ export interface InspectOptions {
   appArgs?: string[];
   timeoutMs?: number;
   cwd?: string;
+  outPath?: string;
   driver?: CuaDriverLike;
 }
 
@@ -25,9 +25,11 @@ export interface InspectResult {
   app_name: string | null;
   window_title: string | null;
   snapshot_id: string | null;
-  ax_hash: string;
-  elements: PrunedAxElement[];
-  tree_markdown: string | null;
+  frame_hash: string;
+  screenshot_width: number;
+  screenshot_height: number;
+  screenshot_path: string | null;
+  screenshot_base64?: string;
 }
 
 interface ResolvedInspectTarget {
@@ -36,7 +38,6 @@ interface ResolvedInspectTarget {
   cwd: string;
   targetDir?: string;
   timeoutMs: number;
-  tempProfileDir?: string;
 }
 
 function resolveTarget(target: string, options?: InspectOptions): ResolvedInspectTarget {
@@ -63,7 +64,6 @@ function resolveTarget(target: string, options?: InspectOptions): ResolvedInspec
       args: [...args, ...extraArgs],
       cwd: parsed.app.cwd ? path.resolve(cwd, parsed.app.cwd) : cwd,
       timeoutMs: options?.timeoutMs ?? parsed.app.readinessTimeoutMs,
-      tempProfileDir,
     };
   }
 
@@ -107,13 +107,19 @@ export async function inspectTarget(
     });
 
     const win = await adapter.discoverWindow(proc.pid, resolved.timeoutMs);
-    const snap = await adapter.waitUntilStableOrExpect({
+    const snap = await adapter.waitUntilVisuallyStable({
       pid: proc.pid,
       windowId: win.windowId,
-      expect: { axStableMs: 300 },
+      expect: { visualStableMs: 300 },
       timeoutMs: resolved.timeoutMs,
-      requireNonEmptyElements: true,
     });
+
+    let screenshotPath: string | null = null;
+    if (options?.outPath) {
+      screenshotPath = path.resolve(options.cwd ?? process.cwd(), options.outPath);
+      fs.mkdirSync(path.dirname(screenshotPath), { recursive: true });
+      fs.writeFileSync(screenshotPath, snap.screenshot_buffer);
+    }
 
     return {
       target,
@@ -122,9 +128,13 @@ export async function inspectTarget(
       app_name: snap.app_name,
       window_title: snap.window_title,
       snapshot_id: snap.snapshot_id,
-      ax_hash: snap.ax_hash,
-      elements: snap.elements,
-      tree_markdown: snap.tree_markdown,
+      frame_hash: snap.frame_hash,
+      screenshot_width: snap.screenshot_width,
+      screenshot_height: snap.screenshot_height,
+      screenshot_path: screenshotPath,
+      ...(screenshotPath
+        ? {}
+        : { screenshot_base64: snap.screenshot_buffer.toString("base64") }),
     };
   } finally {
     await proc?.terminate();

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 from pathlib import Path
 from typing import Any
 
@@ -24,13 +23,12 @@ TEST_OOD_PAIRS: frozenset[tuple[str, str]] = frozenset(
 )
 
 GROUNDING_SYSTEM_PROMPT = (
-    "You are a desktop UI grounding specialist. Given a window screenshot, a target instruction, and a numbered pruned accessibility tree, return ONLY valid JSON matching:\n"
-    '{"strategy":"ax_index"|"pixel","ax_index":number|null,"norm_x":number|null,"norm_y":number|null,"reasoning":string}\n'
+    "You are a desktop UI visual grounding specialist. Given a window screenshot and a target instruction, return ONLY valid JSON matching:\n"
+    '{"norm_x":number,"norm_y":number,"target_box":[x1,y1,x2,y2]|null,"reasoning":string}\n'
     "Rules:\n"
-    '- Prefer "ax_index" when a matching interactive element appears in the pruned accessibility tree (set norm_x=null and norm_y=null).\n'
-    "- During self-healing, if the exact old label was renamed, match by semantic intent/description, role, ancestor context (prefer action buttons over list items), and visual appearance.\n"
-    "- When previous_target specifies ancestors, prefer controls sharing those ancestor roles rather than data items inside AXList or AXTable.\n"
-    '- Use "pixel" ONLY if no matching element exists in the tree (set ax_index=null, norm_x and norm_y as floats in [0.0, 1.0]).\n'
+    "- norm_x and norm_y MUST be finite floats in [0.0, 1.0] pointing to the center of the matching visual control.\n"
+    "- During self-healing, if a control label was renamed or moved, match by visual intent, semantic meaning, styling, and layout role.\n"
+    "- target_box MUST be [x1, y1, x2, y2] = [left, top, right, bottom] in [0.0, 1.0] with x1 < x2 and y1 < y2, or null if unsure.\n"
     "- Output strict JSON only, with no extra keys."
 )
 
@@ -49,9 +47,6 @@ VISUAL_BUG_SYSTEM_PROMPT = (
     "- Output strict JSON only, with no extra keys."
 )
 
-_AX_LINE_IDX_RE = re.compile(r"^\[(\d+)\]\s", re.MULTILINE)
-
-
 def _resolve_abs_image_path(raw_path: str, repo_root: Path) -> Path:
     candidate = Path(raw_path)
     if candidate.is_absolute() and candidate.exists():
@@ -62,30 +57,13 @@ def _resolve_abs_image_path(raw_path: str, repo_root: Path) -> Path:
     raise FileNotFoundError(f"Screenshot path does not exist: {raw_path}")
 
 
-def _extract_valid_ax_indices(rec: dict[str, Any]) -> list[int]:
-    if isinstance(rec.get("valid_ax_indices"), list):
-        return [int(x) for x in rec["valid_ax_indices"]]
-    tree = str(rec.get("pruned_ax_tree") or "")
-    return [int(m.group(1)) for m in _AX_LINE_IDX_RE.finditer(tree)]
-
-
 def _format_self_heal_row(
     rec: dict[str, Any], repo_root: Path
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     abs_img = str(_resolve_abs_image_path(str(rec["screenshot_path"]), repo_root))
     action = GroundingAction.model_validate(rec["grounding_action"])
-    valid_indices = _extract_valid_ax_indices(rec)
-    pruned_ax_tree = str(rec.get("pruned_ax_tree") or "")
     instruction = str(rec.get("instruction") or "")
-
-    user_text = "\n\n".join(
-        [
-            f"Target instruction: {instruction}",
-            f"Valid ax_index values: [{', '.join(str(i) for i in valid_indices)}]",
-            "Pruned accessibility tree:",
-            pruned_ax_tree if pruned_ax_tree else "(empty)",
-        ]
-    )
+    user_text = f"Target instruction: {instruction}"
 
     messages = [
         {"role": "system", "content": GROUNDING_SYSTEM_PROMPT},
@@ -99,13 +77,14 @@ def _format_self_heal_row(
     truth = action.model_dump()
     if rec.get("target_norm_box") is not None:
         truth["target_norm_box"] = rec["target_norm_box"]
+    elif action.target_box is not None:
+        truth["target_norm_box"] = list(action.target_box)
     meta_row = {
         "id": str(rec["id"]),
         "task_type": "self_heal",
         "template_id": str(rec["template_id"]),
         "theme_id": str(rec["theme_id"]),
         "screenshot_path": abs_img,
-        "valid_ax_indices": valid_indices,
         "messages": messages,
         "truth": truth,
     }
@@ -211,7 +190,13 @@ def build_splits(
         split_meta[split_name].append(meta_row)
         split_pairs[split_name].add(pair)
 
+    live_included = 0
+    skipped_legacy_live = 0
     for rec in live_rows:
+        ga = rec.get("grounding_action")
+        if not isinstance(ga, dict) or "strategy" in ga or "ax_index" in ga:
+            skipped_legacy_live += 1
+            continue
         pair = (str(rec["template_id"]), str(rec["theme_id"]))
         if pair in VAL_PAIRS or pair in TEST_OOD_PAIRS:
             raise ValueError(
@@ -221,6 +206,7 @@ def build_splits(
         split_mlx["train"].append(mlx_row)
         split_meta["train"].append(meta_row)
         split_pairs["train"].add(pair)
+        live_included += 1
 
     # Assert zero (template_id, theme_id) overlap across splits
     if split_pairs["train"] & split_pairs["val"]:
@@ -250,7 +236,8 @@ def build_splits(
             "val": len(split_mlx["val"]),
             "valid": len(split_mlx["val"]),
             "test_ood": len(split_mlx["test_ood"]),
-            "live_traces_included": len(live_rows),
+            "live_traces_included": live_included,
+            "skipped_legacy_live_traces": skipped_legacy_live,
         },
         "pairs": {
             k: sorted([list(p) for p in v]) for k, v in split_pairs.items()

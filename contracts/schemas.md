@@ -1,32 +1,28 @@
-# `deskqa` Frozen Contracts & Schemas
+# `deskqa` v2 Frozen Contracts & Schemas
 
-**Status:** Frozen for Milestones 1–6  
+**Status:** Frozen for DeskQA v2 (Purely Visual, AX-Free Architecture)  
 **Parity Requirement:** TypeScript Zod schemas (`packages/core/src/schema/`) and Python Pydantic v2 schemas (`packages/training/src/deskqa_train/schemas.py`) must maintain 100% strict parity on field names, types, enum values, nullability, finite float bounds, and cross-field invariants.
 
 ---
 
-## 1. `GroundingAction` (Self-Heal Output)
+## 1. `GroundingAction` (Pure-Vision Self-Heal / Grounding Output)
 
 ```json
 {
-  "strategy": "ax_index",
-  "ax_index": 12,
-  "norm_x": null,
-  "norm_y": null,
-  "reasoning": "Button labeled 'Create Note' at index 12 matches the target role and position."
+  "norm_x": 0.128,
+  "norm_y": 0.224,
+  "target_box": [0.016, 0.192, 0.240, 0.256],
+  "reasoning": "The sidebar primary button labeled 'Create Note' matches the new-note intent."
 }
 ```
 
 **Exact Rules (Zod `GroundingActionSchema` & Pydantic `GroundingAction`):**
-- `strategy`: literal `"ax_index" | "pixel"` (required)
-- `ax_index`: `integer >= 0` or `null`
-- `norm_x`: finite float (`.finite()` in Zod; `allow_inf_nan=False` + `math.isfinite` in Pydantic) in `[0.0, 1.0]` or `null`
-- `norm_y`: finite float in `[0.0, 1.0]` or `null`
-- `reasoning`: non-empty `string` (`min_length=1`)
-- **Cross-field invariants:**
-  - `strategy === "ax_index"` ⇒ `ax_index !== null` (integer `>= 0`) AND `norm_x === null` AND `norm_y === null`.
-  - `strategy === "pixel"` ⇒ `ax_index === null` AND `norm_x !== null` AND `norm_y !== null` (both finite in `[0.0, 1.0]`).
-  - Extra fields forbidden (`z.strictObject` / `ConfigDict(extra="forbid")`).
+- `norm_x`: finite float (`Number.isFinite` / `math.isfinite`, `allow_inf_nan=False`) in `[0.0, 1.0]` (required)
+- `norm_y`: finite float in `[0.0, 1.0]` (required)
+- `target_box`: `[x1, y1, x2, y2]` (4 finite floats each in `[0.0, 1.0]` with `x1 < x2` and `y1 < y2`) or `null` (required key)
+- `reasoning`: non-empty `string` (`min_length=1`) (required)
+- Extra fields forbidden (`z.strictObject` / `ConfigDict(extra="forbid")`).
+- Accessibility tree fields (`strategy`, `ax_index`, `pruned_ax_tree`) are removed in v2.
 
 ---
 
@@ -38,7 +34,7 @@
   "bug_category": "unexpected_error_dialog",
   "severity": "blocker",
   "evidence_box": [0.22, 0.30, 0.78, 0.68],
-  "reasoning": "Modal overlay displays 'Export Failed: Disk Error' blocking export completion."
+  "reasoning": "Modal overlay displays an error message blocking export completion."
 }
 ```
 
@@ -55,10 +51,10 @@
 
 ---
 
-## 3. `.qa.yaml` Spec Schema & `${TEST_PROFILE_DIR}` Isolation
+## 3. `.qa.yaml` Spec Schema (`version: 2`) & `${TEST_PROFILE_DIR}` Isolation
 
 ```yaml
-version: 1
+version: 2
 name: noteflow-export
 app:
   command: electron
@@ -70,32 +66,21 @@ testProfile:
 steps:
   - id: click-new-note
     action: click # click | double_click | right_click | type | hotkey | press_key | scroll | wait
-    target:
-      role: AXButton
-      title: New Note
-      identifier: new-note-btn
-      ancestor_roles: [AXGroup, AXWebArea]
-      sibling_index_hint: 0
-      description: "Sidebar button that creates a blank note"
+    prompt: "Sidebar primary button that creates a blank note"
     delivery: background # optional: background | foreground
-    allowPixelFallback: false # default false when target has AX identity
+    match_threshold: 0.88 # optional: 0.5..1.0
     expect:
-      axStableMs: 300
+      visualStableMs: 300
+      requireVisualChange: true
   - id: focus-and-type-note
     action: type
-    target:
-      role: AXTextArea
-      title: Note Editor
-      description: "Main note text area"
+    prompt: "Main note editor text area"
     value: "Q4 Launch Plan"
   - id: click-export-pdf
     action: click
-    target:
-      role: AXButton
-      title: Export PDF
-      description: "Button that exports the current note to PDF"
+    prompt: "Export PDF button in the top toolbar"
     expect:
-      axStableMs: 300
+      visualStableMs: 300
 assertions:
   - id: pdf-created
     type: file_exists
@@ -112,120 +97,64 @@ assertions:
     fail_on_severity: ["major", "blocker"] # visual_check never overrides a failed deterministic assertion
 ```
 
-- **Direct Electron Launch (No `npx`):** `app.command: "electron"` resolves the actual Electron binary directly (via `node_modules/.bin/electron` or `createRequire` `electron` package executable path) — never `npx electron`.
-- **`${TEST_PROFILE_DIR}` Isolation:** CLI `--test-profile <dir>` overrides `testProfile.defaultDir`. When `cleanBeforeRun !== false` (default `true`), the runner clears/recreates the resolved `${TEST_PROFILE_DIR}` directory before launching the app so prior run outputs cannot contaminate subsequent `replay_strict` or `--inject-bug` assertions.
-- **Extra App Args:** CLI `--app-args "<args>"` / `--app-arg <arg>` appends flags to `app.args`.
+- **Direct Electron Launch (No `npx`, No AX flags):** `app.command: "electron"` resolves the native Electron binary directly without injecting `--force-renderer-accessibility`.
+- **Optional `hint_box`:** `[x1, y1, x2, y2]` captured during visual recording (`deskqa record`).
+- **`${TEST_PROFILE_DIR}` Isolation:** CLI `--test-profile <dir>` overrides `testProfile.defaultDir` and clears/recreates it when `cleanBeforeRun !== false`.
 
 ---
 
-## 4. `.qa-cache/<suite-slug>.lock.json` & Fingerprint Scoring
+## 4. `.qa-cache/<suite-slug>.lock.json` (`version: 2`) & Visual Patch Matching
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "suite": "noteflow-export",
-  "updatedAt": "2026-12-28T02:10:00.000Z",
+  "updatedAt": "2026-12-29T06:00:00.000Z",
   "steps": {
     "click-new-note": {
-      "strategy": "element_background",
-      "fingerprint": {
-        "identifier": "new-note-btn",
-        "role": "AXButton",
-        "title": "New Note",
-        "ancestor_roles": ["AXGroup", "AXWebArea"],
-        "sibling_index_hint": 0
+      "strategy": "visual_anchor",
+      "delivery": "background",
+      "anchor": {
+        "norm_x": 0.128,
+        "norm_y": 0.142,
+        "target_box": [0.016, 0.108, 0.24, 0.176],
+        "patch_relpath": ".qa-cache/noteflow-export/patches/click-new-note.png",
+        "recorded_window_size": { "width": 1024, "height": 720 },
+        "match_threshold": 0.88
       },
-      "pixelHint": { "norm_x": 0.12, "norm_y": 0.18 },
-      "updatedAt": "2026-12-28T02:10:00.000Z"
+      "updatedAt": "2026-12-29T06:00:00.000Z"
     }
   }
 }
 ```
 
-**Exact Deterministic Candidate Scoring (`packages/core/src/cache/fingerprint.ts`):**
-1. `identifier` match (`fp.identifier && el.automationId && el.automationId === fp.identifier`): **+100**
-2. Exact `role` + exact `title` (`el.role === fp.role && el.label === fp.title` when `fp.title` non-empty): **+80**
-3. Else exact `role` + case-insensitive/substring `title` (`el.role === fp.role` and `el.label` contains `fp.title` or vice versa case-insensitively): **+50**
-4. `ancestor_roles` tail match: `Math.round(20 * (matchedTail / Math.max(1, fp.ancestor_roles.length)))` (**0..+20**)
-5. `sibling_index_hint` match (`fp.sibling_index_hint !== undefined && elSiblingIndex === fp.sibling_index_hint`): **+10**
-- **Acceptance Gate:** Accept `candidates[0]` **only if** `topScore >= 85` AND `(topScore - secondScore) >= 15` (`secondScore = 0` if `< 2` candidates).
+**3-Tier Pure-Vision Execution Waterfall:**
+1. **Tier 1 (`visual_anchor`, 0 LLM calls):** ZNCC correlation around cached `(norm_x, norm_y)` (`±8px` jitter tolerance). Accept when `score >= match_threshold` (default `0.88`).
+2. **Tier 2 (`visual_search`, 0 LLM calls):** Window-wide coarse-to-fine ZNCC (`stride=4` → `stride=1`) scaled by window size ratio, with Non-Maximum Suppression (`radius=16px`). Accept only if `topScore >= match_threshold` AND `(topScore - runnerUpScore) >= 0.08`. Survives pure layout shifts; cleanly misses renamed/restyled controls.
+3. **Tier 3 (`vlm_visual`):** Pure-vision VLM grounding sending the full window screenshot (plus optional previous cropped patch image) and returning strict `{ norm_x, norm_y, target_box, reasoning }`. Forbidden in `replay_strict`.
 
 ---
 
-## 5. Run Modes, `.patch.json`, `.qa-runs/<run_id>/`, `.qa-traces/<run_id>/` & Export Schema
+## 5. Run Modes, `.patch.json` (`version: 2`), `.qa-runs/<run_id>/` & Traces
 
 ### 5.1 Canonical Run Modes
 - `discover | replay_strict | replay_with_heal | auto_apply`
-- Required CLI/MCP aliases: `strict` → `replay_strict`, `draft_patch` → `replay_with_heal`.
+- Aliases: `strict` → `replay_strict`, `draft_patch` → `replay_with_heal`.
 
-### 5.2 `.patch.json`
+### 5.2 `.patch.json` (`version: 2`)
 Written to `.qa-runs/<run_id>/<suite>.patch.json` on Tier-3 self-heal in `replay_with_heal` / `draft_patch`:
-```json
-{
-  "version": 1,
-  "run_id": "...",
-  "suite": "noteflow-export",
-  "cache_path": ".qa-cache/noteflow-export.lock.json",
-  "status": "pending",
-  "patches": [
-    {
-      "step_id": "click-new-note",
-      "old_fingerprint": {
-        "identifier": "new-note-btn",
-        "role": "AXButton",
-        "title": "New Note",
-        "ancestor_roles": ["AXGroup", "AXWebArea"],
-        "sibling_index_hint": 0
-      },
-      "new_fingerprint": {
-        "identifier": "create-note-btn",
-        "role": "AXButton",
-        "title": "Create Note",
-        "ancestor_roles": ["AXGroup", "AXWebArea"],
-        "sibling_index_hint": 1
-      },
-      "new_pixel_hint": { "norm_x": 0.14, "norm_y": 0.29 },
-      "strategy": "element_background",
-      "vlm_reasoning": "..."
-    }
-  ]
-}
-```
+- `patches[]`: `{ step_id, old_anchor?, new_anchor, old_patch_relpath?, new_patch_relpath, strategy, vlm_reasoning }`.
+- `deskqa approve <run_id>` copies `new_patch_relpath` into `.qa-cache/<suite>/patches/<step_id>.png` and promotes `new_anchor` into `.qa-cache/<suite>.lock.json`.
 
 ### 5.3 `.qa-runs/<run_id>/` Evidence Bundle
-- `events.ndjson`: ordered JSON lines for lifecycle, step tiers, retries, VLM calls, and assertions:
-  - `vlm_call`: emitted whenever Tier-3 grounding (`purpose: "grounding"`, `step_id`) or visual check (`purpose: "visual_check"`, `assertion_id`) attempts a VLM request (`ok: boolean`, `vlm_base_url: string | null`, `vlm_model: string | null`).
-  - `run_finished`: `{ ts, type: "run_finished", status, exit_code, llm_calls, vlm_base_url, vlm_model }`.
-- `summary.json`: strictly **`< 500` tokens** (`<= 1800` chars pretty-printed on disk) with `{ run_id, suite, mode, status, exit_code, duration_ms, llm_calls, vlm_base_url, vlm_model, tiers_used, steps: [{ id, tier, ok }], assertions: [{ id, type, ok, detail }], visual_bug: VisualBugTriage | null, patch_path: string | null }`.
-  - `exit_code`: integer `>= 0` (`0` when `status === "passed"`, `1` when `"failed"` or `"error"`).
-  - `vlm_base_url`, `vlm_model`: `null` when `llm_calls === 0` (e.g. `replay_strict`); otherwise the resolved VLM endpoint base URL and model ID.
-- `screenshots/`: `sharp`-annotated PNGs (colored bbox + step/severity label) for failed, healed, and visual-bug-triaged steps.
-- `ax-snapshot-<step_id>.json`: pruned AX element snapshot for failed/healed steps.
-- `app-stderr.log`: bounded stderr ring buffer captured from child app process.
+- `summary.json`: strictly `<= 1800` chars pretty-printed (`< 500` tokens) with `{ run_id, suite, mode, status, exit_code, duration_ms, llm_calls, vlm_base_url, vlm_model, tiers_used, steps, assertions, visual_bug, patch_path, report_path }`.
+- `timeline.json` (`version: 2`): per-step `{ step_id, action, prompt?, tier, ok, duration_ms, match_score, clicked_norm_x, clicked_norm_y, target_box, before_screenshot, after_screenshot, annotated_screenshot, reasoning }`.
+- `report.html`: self-contained visual HTML report (embedded PNGs, Before/After/Annotated toggles, crosshairs, bug box, Old vs. Healed patch diff, assertions, stderr tail).
+- `events.ndjson`: ordered lifecycle events (`run_started`, `app_launched`, `window_discovered`, `tier1_miss`, `tier2_miss`, `vlm_call`, `step_completed`/`step_failed`, `trace_recorded`, `cache_written`, `patch_written`, `report_written`, `run_error`, `run_finished`).
+- `screenshots/`: `sharp`-annotated PNGs plus per-step `before`, `after`, and `annotated` captures.
+- `patches/`: `{step_id}-old.png` and `{step_id}-new.png` captured during Tier-3 self-heal.
+- `app-stderr.log`: bounded 64 KiB stderr ring buffer.
 
-### 5.4 `.qa-traces/<run_id>/` (`--record-trace`)
-- `trace.json` + PNG screenshots capturing each Discovery/Self-Heal step (`step_id`, `instruction`, `pruned_ax_tree`, `screenshot_relpath`, `grounding_action`, `verified_by_assertions: boolean`).
-
-### 5.5 `deskqa train export --out datasets/live_traces.jsonl` Schema & Sanitization
-- Exports **only** steps where `verified_by_assertions === true`.
-- Exact JSONL record shape:
-```json
-{
-  "id": "live-<run_id>-<step_id>",
-  "task_type": "self_heal",
-  "template_id": "live_trace_replay",
-  "theme_id": "<suite_slug>",
-  "screenshot_path": "<absolute_or_repo_relative_png_path>",
-  "instruction": "<sanitized target description/instruction>",
-  "pruned_ax_tree": "<sanitized numbered pruned AX tree text>",
-  "grounding_action": {
-    "strategy": "ax_index",
-    "ax_index": 3,
-    "norm_x": null,
-    "norm_y": null,
-    "reasoning": "..."
-  },
-  "verified_by_assertions": true
-}
-```
-- **Sanitization Rule:** Before writing `live_traces.jsonl`, recursively scrub `os.userInfo().username`, `os.homedir()`, and regex `/Users\/[^/\\\s"']+/g` → `/home/user` across **every** string field (`instruction`, `pruned_ax_tree`, `grounding_action.reasoning`, paths, etc.).
+### 5.4 `.qa-traces/<run_id>/` & `datasets/live_traces.jsonl` (`version: 2`)
+- Records `{ step_id, instruction, screenshot_relpath, target_norm_box?, grounding_action, verified_by_assertions }` (no `pruned_ax_tree`).
+- `deskqa train export` exports only `verified_by_assertions === true` steps and recursively scrubs `os.userInfo().username`, `os.homedir()`, `/Users/<name>`, and `C:\Users\<name>`.

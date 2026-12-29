@@ -7,7 +7,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { CuaDriverLike } from "@trycua/cua-driver";
 import {
   ByteRingBuffer,
-  injectRendererAccessibilityFlag,
   launchManagedProcess,
   prepareLaunchCommand,
   resolveElectronBinary,
@@ -16,31 +15,14 @@ import { evaluateDeterministicAssertions } from "../runner/assertions.js";
 import { inspectTarget } from "../runner/inspect.js";
 
 describe("process-manager Electron & ring buffer helpers", () => {
-  it("injects --force-renderer-accessibility before entrypoint without duplicates", () => {
-    expect(
-      injectRendererAccessibilityFlag(["./apps/sample", "--test-profile", "/tmp/p"])
-    ).toEqual([
-      "--force-renderer-accessibility",
-      "./apps/sample",
-      "--test-profile",
-      "/tmp/p",
-    ]);
-
-    expect(
-      injectRendererAccessibilityFlag([
-        "--force-renderer-accessibility",
-        "./apps/sample",
-      ])
-    ).toEqual(["--force-renderer-accessibility", "./apps/sample"]);
-  });
-
-  it("prepares Chromium/Electron launch commands with accessibility flag and direct binary", () => {
+  it("prepares Chromium/Electron launch commands directly without injecting AX flags", () => {
     const chromiumLaunch = prepareLaunchCommand("/usr/local/bin/chromium", [
       "--headless",
     ]);
     expect(chromiumLaunch.isElectron).toBe(true);
     expect(chromiumLaunch.binPath).toBe("/usr/local/bin/chromium");
-    expect(chromiumLaunch.args[0]).toBe("--force-renderer-accessibility");
+    expect(chromiumLaunch.args).toEqual(["--headless"]);
+    expect(chromiumLaunch.args).not.toContain("--force-renderer-accessibility");
 
     const plainLaunch = prepareLaunchCommand("/bin/echo", ["hello"]);
     expect(plainLaunch.isElectron).toBe(false);

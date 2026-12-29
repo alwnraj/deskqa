@@ -58,8 +58,22 @@ def compute_box_iou(
     return max(0.0, min(1.0, inter / union))
 
 
+def _extract_box(value: Any) -> tuple[float, float, float, float] | None:
+    if not isinstance(value, (list, tuple)) or len(value) != 4:
+        return None
+    try:
+        x1, y1, x2, y2 = (float(v) for v in value)
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(v) for v in (x1, y1, x2, y2)):
+        return None
+    if not (0.0 <= x1 < x2 <= 1.0 and 0.0 <= y1 < y2 <= 1.0):
+        return None
+    return (x1, y1, x2, y2)
+
+
 def reward_self_heal(pred_json: str | dict[str, Any], truth: dict[str, Any]) -> float:
-    """Compute scalar grounding reward in [0.0, 1.0] for GroundingAction."""
+    """Compute scalar pure-vision grounding reward in [0.0, 1.0] for GroundingAction."""
     payload = _parse_json_payload(pred_json)
     if payload is None:
         return 0.0
@@ -68,39 +82,37 @@ def reward_self_heal(pred_json: str | dict[str, Any], truth: dict[str, Any]) -> 
     except ValidationError:
         return 0.0
 
-    truth_core = {
-        k: truth[k]
-        for k in ("strategy", "ax_index", "norm_x", "norm_y", "reasoning")
-        if k in truth
+    truth_box = _extract_box(truth.get("target_norm_box")) or _extract_box(
+        truth.get("target_box")
+    )
+    truth_core: dict[str, Any] = {
+        "norm_x": truth["norm_x"],
+        "norm_y": truth["norm_y"],
+        "target_box": truth_box,
+        "reasoning": truth.get("reasoning") or "ground truth",
     }
-    if "reasoning" not in truth_core:
-        truth_core["reasoning"] = "ground truth"
     expected = GroundingAction.model_validate(truth_core)
 
-    if pred.strategy == "ax_index" and expected.strategy == "ax_index":
-        return 1.0 if pred.ax_index == expected.ax_index else 0.1
+    score = 0.10
+    if truth_box is not None:
+        x1, y1, x2, y2 = truth_box
+        if x1 <= pred.norm_x <= x2 and y1 <= pred.norm_y <= y2:
+            score += 0.70
+        else:
+            dist = math.hypot(
+                pred.norm_x - expected.norm_x, pred.norm_y - expected.norm_y
+            )
+            score += 0.35 * max(0.0, 1.0 - dist / 0.25)
 
-    if pred.strategy == "pixel" and expected.strategy == "pixel":
-        assert pred.norm_x is not None and pred.norm_y is not None
-        assert expected.norm_x is not None and expected.norm_y is not None
+        if pred.target_box is not None:
+            score += 0.20 * compute_box_iou(pred.target_box, truth_box)
+    else:
         dist = math.hypot(pred.norm_x - expected.norm_x, pred.norm_y - expected.norm_y)
-        score = max(0.1, 1.0 - min(1.0, dist / 0.25) * 0.9)
-        return round(score, 6)
+        score += 0.70 * max(0.0, 1.0 - dist / 0.25)
+        if pred.target_box is None:
+            score += 0.20
 
-    if pred.strategy == "pixel" and expected.strategy == "ax_index":
-        box = truth.get("target_norm_box")
-        if (
-            isinstance(box, (list, tuple))
-            and len(box) == 4
-            and pred.norm_x is not None
-            and pred.norm_y is not None
-        ):
-            x1, y1, x2, y2 = (float(v) for v in box)
-            if x1 <= pred.norm_x <= x2 and y1 <= pred.norm_y <= y2:
-                return 0.4
-        return 0.05
-
-    return 0.05
+    return round(max(0.0, min(1.0, score)), 6)
 
 
 def reward_visual_bug(pred_json: str | dict[str, Any], truth: dict[str, Any]) -> float:

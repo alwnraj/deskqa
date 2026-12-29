@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 import cua_bench as cb
+from cua_bench.types import ClickAction
 
 from deskqa_train.apps.catalog import (
     RESOLUTIONS,
@@ -31,7 +32,7 @@ def build_self_heal_tasks(*, smoke: bool = True) -> list[cb.Task]:
                 tasks.append(
                     cb.Task(
                         task_id=task_id,
-                        description=f"Self-heal mutated UI control in {template_id} ({theme_id})",
+                        description=f"Visually locate mutated UI control in {template_id} ({theme_id})",
                         computer={
                             "provider": "playwright_local",
                             "setup_config": {
@@ -87,36 +88,30 @@ async def setup_self_heal(task_cfg: cb.Task, session: BrowserDesktopSession) -> 
         width=width,
         height=height,
     )
-    tree_text, elements, target_ax_index = await session.extract_pruned_ax_tree(pid)
-    if target_ax_index is None:
+    norm_box = await session.extract_heal_target_box(pid)
+    if norm_box is None:
         raise RuntimeError(f"Missing data-heal-target element in {task_cfg.task_id}")
+
+    x1, y1, x2, y2 = norm_box
+    norm_x = min(x2, max(x1, round((x1 + x2) / 2.0, 4)))
+    norm_y = min(y2, max(y1, round((y1 + y2) / 2.0, 4)))
 
     screenshot_bytes = await session.screenshot()
     instruction = (
-        f'Action: click | role=AXButton | title="{spec.target_old_title}" '
-        f'| identifier={spec.target_old_id} | description="{spec.target_description}" '
-        f'| previous_target=(role=AXButton, title="{spec.target_old_title}", '
-        f"ancestors={spec.target_ancestors})"
-    )
-
-    target_el = elements[target_ax_index]
-    norm_box = (
-        round(target_el.frame["x"] / width, 4),
-        round(target_el.frame["y"] / height, 4),
-        round((target_el.frame["x"] + target_el.frame["w"]) / width, 4),
-        round((target_el.frame["y"] + target_el.frame["h"]) / height, 4),
+        f'Locate the control matching "{spec.target_old_title}" — '
+        f"{spec.target_description}"
     )
 
     meta["_runtime"] = {
         "pid": pid,
+        "width": width,
+        "height": height,
         "instruction": instruction,
-        "pruned_ax_tree": tree_text,
-        "valid_ax_indices": [el.ax_index for el in elements],
-        "target_ax_index": target_ax_index,
-        "target_selector": target_el.selector,
         "target_new_title": spec.target_new_title,
         "target_new_id": spec.target_new_id,
-        "target_norm_box": norm_box,
+        "target_norm_box": list(norm_box),
+        "target_norm_x": norm_x,
+        "target_norm_y": norm_y,
         "screenshot_bytes": screenshot_bytes,
     }
     task_cfg.metadata = meta
@@ -126,21 +121,25 @@ async def setup_self_heal(task_cfg: cb.Task, session: BrowserDesktopSession) -> 
 async def solve_self_heal(task_cfg: cb.Task, session: BrowserDesktopSession) -> None:
     meta = dict(task_cfg.metadata or {})
     rt: dict[str, Any] = meta["_runtime"]
-    pid = rt["pid"]
-    target_ax_index = int(rt["target_ax_index"])
+    width = int(rt["width"])
+    height = int(rt["height"])
+    norm_x = float(rt["target_norm_x"])
+    norm_y = float(rt["target_norm_y"])
+    x1, y1, x2, y2 = (float(v) for v in rt["target_norm_box"])
     target_title = str(rt["target_new_title"])
 
     oracle = GroundingAction(
-        strategy="ax_index",
-        ax_index=target_ax_index,
-        norm_x=None,
-        norm_y=None,
+        norm_x=norm_x,
+        norm_y=norm_y,
+        target_box=(x1, y1, x2, y2),
         reasoning=(
-            f"Button labeled '{target_title}' at ax_index {target_ax_index} inside "
-            f"AXWindow>AXWebArea matches the mutated target control."
+            f"Visual control labeled '{target_title}' centered at "
+            f"({norm_x:.3f}, {norm_y:.3f}) matches the intended target."
         ),
     )
-    await session.click_element(pid, rt["target_selector"])
+    click_x = int(round(norm_x * width))
+    click_y = int(round(norm_y * height))
+    await session.execute_action(ClickAction(x=click_x, y=click_y))
     rt["oracle_action"] = oracle.model_dump()
 
 
@@ -159,12 +158,10 @@ async def evaluate_self_heal(
         pid, "window.__deskqaDistractorClicked"
     )
     oracle_action = GroundingAction.model_validate(rt["oracle_action"])
-    valid_indices = set(rt["valid_ax_indices"])
+    x1, y1, x2, y2 = (float(v) for v in rt["target_norm_box"])
 
-    ok = (
-        bool(activated)
-        and distractor_clicked is None
-        and oracle_action.strategy == "ax_index"
-        and oracle_action.ax_index in valid_indices
+    inside = (
+        x1 <= oracle_action.norm_x <= x2 and y1 <= oracle_action.norm_y <= y2
     )
+    ok = bool(activated) and distractor_clicked is None and inside
     return [1.0 if ok else 0.0]

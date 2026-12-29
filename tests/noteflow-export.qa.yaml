@@ -1,4 +1,4 @@
-version: 1
+version: 2
 name: noteflow-export
 app:
   command: electron
@@ -10,32 +10,19 @@ testProfile:
 steps:
   - id: click-new-note
     action: click
-    target:
-      role: AXButton
-      title: New Note
-      identifier: new-note-btn
-      ancestor_roles: [AXGroup, AXWebArea]
-      sibling_index_hint: 0
-      description: "Sidebar button that creates a blank note"
+    prompt: "Sidebar primary button that creates a blank note"
     delivery: background
-    allowPixelFallback: false
     expect:
-      axStableMs: 300
+      visualStableMs: 300
   - id: focus-and-type-note
     action: type
-    target:
-      role: AXTextArea
-      title: Note Editor
-      description: "Main note text area"
+    prompt: "Main note editor text area"
     value: "Q4 Launch Plan"
   - id: click-export-pdf
     action: click
-    target:
-      role: AXButton
-      title: Export PDF
-      description: "Button that exports the current note to PDF"
+    prompt: "Export PDF button in the top toolbar"
     expect:
-      axStableMs: 300
+      visualStableMs: 300
 assertions:
   - id: pdf-created
     type: file_exists

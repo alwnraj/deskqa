@@ -9,45 +9,53 @@ const SAMPLE_PNG = Buffer.from(
 describe("stripThinkAndExtractJson", () => {
   it("strips <think> blocks and markdown code fences", () => {
     const raw = `<think>
-Let me inspect the accessibility tree.
-Element 2 looks right.
+Let me inspect the screenshot carefully.
+The button sits near the upper left.
 </think>
 \`\`\`json
-{"strategy":"ax_index","ax_index":2,"norm_x":null,"norm_y":null,"reasoning":"Matched element 2."}
+{"norm_x":0.15,"norm_y":0.22,"target_box":[0.05,0.18,0.25,0.26],"reasoning":"Matched button visually."}
 \`\`\``;
     const parsed = stripThinkAndExtractJson(raw) as Record<string, unknown>;
-    expect(parsed["strategy"]).toBe("ax_index");
-    expect(parsed["ax_index"]).toBe(2);
+    expect(parsed["norm_x"]).toBe(0.15);
+    expect(parsed["norm_y"]).toBe(0.22);
   });
 });
 
-describe("VlmClient", () => {
-  it("sends Authorization header only when apiKey is non-empty and parses GroundingAction", async () => {
-    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-      const urlStr = String(url);
-      if (urlStr.endsWith("/models")) {
+describe("VlmClient (v2 pure vision)", () => {
+  it("sends Authorization header only when apiKey is non-empty and parses GroundingAction with optional previousPatchBuffer", async () => {
+    let seenImages = 0;
+    const fetchMock = vi.fn(
+      async (url: string | URL | Request, init?: RequestInit) => {
+        const urlStr = String(url);
+        if (urlStr.endsWith("/models")) {
+          return new Response(
+            JSON.stringify({ data: [{ id: "mlx-community/Qwen3.5-2B-4bit" }] }),
+            { status: 200 }
+          );
+        }
+        expect(urlStr).toBe("http://127.0.0.1:8088/v1/chat/completions");
+        const headers = init?.headers as Record<string, string>;
+        expect(headers["Authorization"]).toBeUndefined();
+        const body = JSON.parse(String(init?.body)) as {
+          messages: Array<{ content: unknown }>;
+        };
+        const userParts = body.messages[1]?.content as Array<{ type: string }>;
+        seenImages = userParts.filter((p) => p.type === "image_url").length;
         return new Response(
-          JSON.stringify({ data: [{ id: "mlx-community/Qwen3.5-2B-4bit" }] }),
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content:
+                    '<think>Thinking...</think>{"norm_x":0.25,"norm_y":0.35,"target_box":[0.15,0.3,0.35,0.4],"reasoning":"Matched shifted control"}',
+                },
+              },
+            ],
+          }),
           { status: 200 }
         );
       }
-      expect(urlStr).toBe("http://127.0.0.1:8088/v1/chat/completions");
-      const headers = init?.headers as Record<string, string>;
-      expect(headers["Authorization"]).toBeUndefined();
-      return new Response(
-        JSON.stringify({
-          choices: [
-            {
-              message: {
-                content:
-                  '<think>Thinking...</think>{"strategy":"ax_index","ax_index":1,"norm_x":null,"norm_y":null,"reasoning":"Matched index 1"}',
-              },
-            },
-          ],
-        }),
-        { status: 200 }
-      );
-    }) as unknown as typeof fetch;
+    ) as unknown as typeof fetch;
 
     const client = new VlmClient({
       baseUrl: "http://127.0.0.1:8088/v1",
@@ -55,37 +63,40 @@ describe("VlmClient", () => {
       fetchFn: fetchMock,
     });
 
-    const action = await client.groundAction({
+    const action = await client.groundVisualTarget({
       screenshotBuffer: SAMPLE_PNG,
+      previousPatchBuffer: SAMPLE_PNG,
+      previousBox: [0.1, 0.2, 0.3, 0.3],
       instruction: "Click Submit",
-      prunedAxTree: '[0] AXStaticText "Title"\n[1] AXButton "Submit"',
-      validAxIndices: [0, 1],
+      stepId: "click-submit",
     });
+    expect(seenImages).toBe(2);
     expect(action).toEqual({
-      strategy: "ax_index",
-      ax_index: 1,
-      norm_x: null,
-      norm_y: null,
-      reasoning: "Matched index 1",
+      norm_x: 0.25,
+      norm_y: 0.35,
+      target_box: [0.15, 0.3, 0.35, 0.4],
+      reasoning: "Matched shifted control",
     });
 
-    const authedFetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      const headers = init?.headers as Record<string, string>;
-      expect(headers["Authorization"]).toBe("Bearer secret-token");
-      return new Response(
-        JSON.stringify({
-          choices: [
-            {
-              message: {
-                content:
-                  '{"has_bug":false,"bug_category":"none","severity":"none","evidence_box":null,"reasoning":"Clean UI."}',
+    const authedFetch = vi.fn(
+      async (_url: string | URL | Request, init?: RequestInit) => {
+        const headers = init?.headers as Record<string, string>;
+        expect(headers["Authorization"]).toBe("Bearer secret-token");
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content:
+                    '{"has_bug":false,"bug_category":"none","severity":"none","evidence_box":null,"reasoning":"Clean UI."}',
+                },
               },
-            },
-          ],
-        }),
-        { status: 200 }
-      );
-    }) as unknown as typeof fetch;
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+    ) as unknown as typeof fetch;
 
     const authedClient = new VlmClient({
       baseUrl: "http://127.0.0.1:8088/v1",
@@ -130,7 +141,7 @@ describe("VlmClient", () => {
               {
                 message: {
                   content:
-                    '{"strategy":"ax_index","ax_index":0,"norm_x":null,"norm_y":null,"reasoning":"Fallback succeeded."}',
+                    '{"norm_x":0.4,"norm_y":0.5,"target_box":null,"reasoning":"Fallback succeeded."}',
                 },
               },
             ],
@@ -145,24 +156,22 @@ describe("VlmClient", () => {
       fetchFn: fetchMock,
     });
 
-    const action = await client.groundAction({
+    const action = await client.groundVisualTarget({
       screenshotBuffer: SAMPLE_PNG,
       instruction: "Click OK",
-      prunedAxTree: '[0] AXButton "OK"',
-      validAxIndices: [0],
     });
-    expect(action.ax_index).toBe(0);
+    expect(action.norm_x).toBe(0.4);
     expect(chatCalls).toBe(2);
   });
 
-  it("retries once on invalid JSON or out-of-bounds ax_index", async () => {
+  it("retries once on invalid legacy AX JSON or out-of-range coordinates", async () => {
     let callCount = 0;
     const fetchMock = vi.fn(async () => {
       callCount += 1;
       const content =
         callCount === 1
-          ? '{"strategy":"ax_index","ax_index":99,"norm_x":null,"norm_y":null,"reasoning":"Bad index"}'
-          : '{"strategy":"ax_index","ax_index":0,"norm_x":null,"norm_y":null,"reasoning":"Corrected index 0"}';
+          ? '{"strategy":"ax_index","ax_index":0,"norm_x":null,"norm_y":null,"reasoning":"legacy"}'
+          : '{"norm_x":0.3,"norm_y":0.6,"target_box":[0.2,0.55,0.4,0.65],"reasoning":"Corrected pure vision"}';
       return new Response(
         JSON.stringify({ choices: [{ message: { content } }] }),
         { status: 200 }
@@ -175,85 +184,15 @@ describe("VlmClient", () => {
       fetchFn: fetchMock,
     });
 
-    const action = await client.groundAction({
+    const action = await client.groundVisualTarget({
       screenshotBuffer: SAMPLE_PNG,
       instruction: "Click OK",
-      prunedAxTree: '[0] AXButton "OK"',
-      validAxIndices: [0],
     });
-    expect(action.ax_index).toBe(0);
+    expect(action.norm_x).toBe(0.3);
     expect(callCount).toBe(2);
   });
 
-  it("omits hardcoded pixel coordinates from prompt and retries when expectedRole exists in roleByAxIndex", async () => {
-    const seenBodies: Array<Record<string, unknown>> = [];
-    let callIdx = 0;
-    const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      callIdx += 1;
-      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-      seenBodies.push(body);
-      const serialized = JSON.stringify(body["messages"]);
-      expect(serialized).not.toContain("0.45");
-      expect(serialized).not.toContain("0.62");
-
-      let content: string;
-      if (callIdx === 1) {
-        // Pixel fallback when AXButton exists in tree -> must be rejected and retried
-        content =
-          '{"strategy":"pixel","ax_index":null,"norm_x":0.2,"norm_y":0.3,"reasoning":"Pixel guess"}';
-      } else if (callIdx === 2) {
-        content =
-          '{"strategy":"ax_index","ax_index":1,"norm_x":null,"norm_y":null,"reasoning":"Button at index 1"}';
-      } else if (callIdx === 3) {
-        // Mismatched role (AXTextArea instead of AXButton) -> must be rejected and retried
-        content =
-          '{"strategy":"ax_index","ax_index":0,"norm_x":null,"norm_y":null,"reasoning":"Text area at index 0"}';
-      } else {
-        content =
-          '{"strategy":"ax_index","ax_index":1,"norm_x":null,"norm_y":null,"reasoning":"Corrected button at index 1"}';
-      }
-
-      return new Response(
-        JSON.stringify({ choices: [{ message: { content } }] }),
-        { status: 200 }
-      );
-    }) as unknown as typeof fetch;
-
-    const client = new VlmClient({
-      baseUrl: "http://127.0.0.1:8088/v1",
-      model: "test-model",
-      fetchFn: fetchMock,
-    });
-
-    const first = await client.groundAction({
-      screenshotBuffer: SAMPLE_PNG,
-      instruction: "Click primary action",
-      prunedAxTree: '[0] AXTextArea "Editor"\n[1] AXButton "Confirm"',
-      validAxIndices: [0, 1],
-      expectedRole: "AXButton",
-      roleByAxIndex: { 0: "AXTextArea", 1: "AXButton" },
-    });
-    expect(first.strategy).toBe("ax_index");
-    expect(first.ax_index).toBe(1);
-    expect(callIdx).toBe(2);
-
-    const second = await client.groundAction({
-      screenshotBuffer: SAMPLE_PNG,
-      instruction: "Click primary action",
-      prunedAxTree: '[0] AXTextArea "Editor"\n[1] AXButton "Confirm"',
-      validAxIndices: [0, 1],
-      expectedRole: "AXButton",
-      roleByAxIndex: { 0: "AXTextArea", 1: "AXButton" },
-    });
-    expect(second.strategy).toBe("ax_index");
-    expect(second.ax_index).toBe(1);
-    expect(callIdx).toBe(4);
-    expect(JSON.stringify(seenBodies[3]?.["messages"])).toContain(
-      "Matching role 'AXButton' exists in the pruned AX tree"
-    );
-  });
-
-  it("validates VisualBugTriageSchema and fails closed when no endpoint is reachable", async () => {
+  it("fails closed when no endpoint is reachable and tracks endpoint metadata on HTTP errors", async () => {
     const prevBase = process.env["DESKQA_VLM_BASE_URL"];
     delete process.env["DESKQA_VLM_BASE_URL"];
     try {
@@ -273,43 +212,34 @@ describe("VlmClient", () => {
         baseUrl: null,
         model: null,
       });
+
+      const errFetch = vi.fn(async (url: string | URL | Request) => {
+        if (String(url).endsWith("/models")) {
+          return new Response(
+            JSON.stringify({
+              data: [{ id: "mlx-community/Qwen3.5-2B-4bit", loaded: true }],
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response("Internal Server Error", { status: 500 });
+      }) as unknown as typeof fetch;
+
+      const errClient = new VlmClient({
+        baseUrl: "http://127.0.0.1:8088/v1/",
+        fetchFn: errFetch,
+      });
+      await expect(
+        errClient.triageVisualBug({ screenshotBuffer: SAMPLE_PNG })
+      ).rejects.toThrow(/HTTP 500/);
+      expect(errClient.getEndpointMetadata()).toEqual({
+        baseUrl: "http://127.0.0.1:8088/v1",
+        model: "mlx-community/Qwen3.5-2B-4bit",
+      });
     } finally {
       if (prevBase !== undefined) {
         process.env["DESKQA_VLM_BASE_URL"] = prevBase;
       }
     }
-  });
-
-  it("tracks endpoint metadata before resolution, after resolution, and when chat/completions returns HTTP error", async () => {
-    const fetchMock = vi.fn(async (url: string | URL | Request) => {
-      const urlStr = String(url);
-      if (urlStr.endsWith("/models")) {
-        return new Response(
-          JSON.stringify({
-            data: [{ id: "mlx-community/Qwen3.5-2B-4bit", loaded: true }],
-          }),
-          { status: 200 }
-        );
-      }
-      return new Response("Internal Server Error", { status: 500 });
-    }) as unknown as typeof fetch;
-
-    const client = new VlmClient({
-      baseUrl: "http://127.0.0.1:8088/v1/",
-      fetchFn: fetchMock,
-    });
-    expect(client.getEndpointMetadata()).toEqual({
-      baseUrl: null,
-      model: null,
-    });
-
-    await expect(
-      client.triageVisualBug({ screenshotBuffer: SAMPLE_PNG })
-    ).rejects.toThrow(/HTTP 500/);
-
-    expect(client.getEndpointMetadata()).toEqual({
-      baseUrl: "http://127.0.0.1:8088/v1",
-      model: "mlx-community/Qwen3.5-2B-4bit",
-    });
   });
 });

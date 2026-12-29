@@ -134,8 +134,6 @@ async def _run_generation(*, smoke: bool, repo_root: Path) -> dict[str, Any]:
                         "height": meta["height"],
                         "screenshot_path": str(shot_path.resolve()),
                         "instruction": rt["instruction"],
-                        "pruned_ax_tree": rt["pruned_ax_tree"],
-                        "valid_ax_indices": rt["valid_ax_indices"],
                         "target_norm_box": rt["target_norm_box"],
                         "grounding_action": rt["oracle_action"],
                         "oracle_reward": reward,
@@ -148,7 +146,10 @@ async def _run_generation(*, smoke: bool, repo_root: Path) -> dict[str, Any]:
                             rt["screenshot_bytes"],
                             p,
                             box=tuple(rt["target_norm_box"]),
-                            label=f"SELF-HEAL ax={rt['oracle_action']['ax_index']} ({meta['template_id']})",
+                            label=(
+                                f"SELF-HEAL ({rt['oracle_action']['norm_x']:.2f}, "
+                                f"{rt['oracle_action']['norm_y']:.2f}) ({meta['template_id']})"
+                            ),
                             color=(29, 77, 114),
                         )
                         previews_written["preview_self_heal"] = str(p)

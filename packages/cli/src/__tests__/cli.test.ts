@@ -26,6 +26,7 @@ function makeRunSuiteResult(
       assertions: [],
       visual_bug: null,
       patch_path: null,
+      report_path: "/tmp/.qa-runs/run-001/report.html",
       ...overrides,
     },
     runDir: "/tmp/.qa-runs/run-001",
@@ -40,6 +41,8 @@ describe("deskqa CLI", () => {
     const commandNames = program.commands.map((cmd) => cmd.name());
 
     expect(commandNames).toEqual([
+      "record",
+      "open",
       "inspect",
       "discover",
       "run",
@@ -49,6 +52,7 @@ describe("deskqa CLI", () => {
       "eval",
       "mcp",
     ]);
+    expect(program.version()).toBe("0.2.0");
 
     const trainCmd = program.commands.find((cmd) => cmd.name() === "train");
     expect(trainCmd?.commands.map((cmd) => cmd.name())).toEqual(["export"]);
@@ -225,6 +229,56 @@ describe("deskqa CLI", () => {
 
     await program.parseAsync(["node", "deskqa", "mcp"]);
     expect(startMcpServer).toHaveBeenCalledTimes(1);
+  });
+
+  it("wires `record` to startRecordSession with flags and closes cleanly", async () => {
+    const stdout = vi.fn();
+    const stderr = vi.fn();
+    const exit = vi.fn();
+    const startRecordSession = vi.fn(async () => ({
+      url: "http://127.0.0.1:4199",
+      port: 4199,
+      close: vi.fn(async () => {}),
+      waitUntilClosed: Promise.resolve(),
+    }));
+
+    const program = createCliProgram({
+      startRecordSession,
+      stdout,
+      stderr,
+      exit,
+    });
+    program.exitOverride();
+
+    await program.parseAsync([
+      "node",
+      "deskqa",
+      "record",
+      "./sample-app",
+      "--name",
+      "demo-flow",
+      "--out",
+      "tests/demo-flow.qa.yaml",
+      "--port",
+      "4199",
+      "--no-open",
+    ]);
+
+    expect(startRecordSession).toHaveBeenCalledWith({
+      target: "./sample-app",
+      name: "demo-flow",
+      outPath: "tests/demo-flow.qa.yaml",
+      testProfile: undefined,
+      appArgs: [],
+      port: 4199,
+      openBrowser: false,
+      cwd: process.cwd(),
+    });
+    expect(stdout).toHaveBeenCalledWith(
+      "DeskQA visual recorder running at http://127.0.0.1:4199",
+    );
+    expect(stderr).not.toHaveBeenCalled();
+    expect(exit).toHaveBeenCalledWith(0);
   });
 
   it("exits 1 when `run` or `discover` finishes with non-passing status", async () => {

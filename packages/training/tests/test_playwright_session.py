@@ -43,7 +43,7 @@ def test_playwright_session_implements_browser_desktop_session() -> None:
         "get_snapshot",
         "close_all_windows",
         "close",
-        "extract_pruned_ax_tree",
+        "extract_heal_target_box",
         "extract_bug_evidence_box",
     )
     for member in expected_members:

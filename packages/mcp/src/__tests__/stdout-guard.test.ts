@@ -46,7 +46,6 @@ describe("stdout-guard", () => {
     expect(stderrSpy.mock.calls[2]?.[0]).toBe("warn-msg\n");
     expect(stderrSpy.mock.calls[3]?.[0]).toBe("debug-msg\n");
 
-    // Direct writes to process.stdout continue to work normally.
     process.stdout.write("json-rpc-frame\n");
     expect(stdoutSpy).toHaveBeenCalledTimes(1);
     expect(stdoutSpy).toHaveBeenCalledWith("json-rpc-frame\n");
@@ -66,7 +65,7 @@ describe("stdout-guard", () => {
   });
 });
 
-describe("createDeskqaMcpServer", () => {
+describe("createDeskqaMcpServer (v2 pure vision)", () => {
   it("constructs the MCP server and exports valid tool input schemas", () => {
     const server = createDeskqaMcpServer();
     expect(server).toBeDefined();
@@ -89,7 +88,9 @@ describe("createDeskqaMcpServer", () => {
         .success,
     ).toBe(true);
     expect(
-      z.object(qaAuthorTestInputSchema).safeParse({ app_path: "/Applications/App.app" })
+      z
+        .object(qaAuthorTestInputSchema)
+        .safeParse({ app_path: "/Applications/App.app", prompts: ["Click Save"] })
         .success,
     ).toBe(true);
     expect(
@@ -98,7 +99,7 @@ describe("createDeskqaMcpServer", () => {
     ).toBe(true);
   });
 
-  it("wires all 4 tools and returns isError JSON on handler failures", async () => {
+  it("wires all 4 tools and returns v2 report_path + isError JSON on handler failures", async () => {
     const runSuite = vi.fn(async () => ({
       summary: {
         run_id: "run-mock-1",
@@ -110,11 +111,12 @@ describe("createDeskqaMcpServer", () => {
         llm_calls: 0,
         vlm_base_url: null,
         vlm_model: null,
-        tiers_used: ["ax"],
+        tiers_used: ["visual_anchor"],
         steps: [],
         assertions: [],
         visual_bug: null,
         patch_path: null,
+        report_path: ".qa-runs/run-mock-1/report.html",
       },
       runDir: "/tmp/.qa-runs/run-mock-1",
       summaryPath: "/tmp/.qa-runs/run-mock-1/summary.json",
@@ -124,9 +126,9 @@ describe("createDeskqaMcpServer", () => {
       throw new Error("Run directory not found");
     });
     const authorTest = vi.fn(async () => ({
-      yaml: "version: 1\nname: sample\n",
+      yaml: "version: 2\nname: sample\n",
       spec: {
-        version: 1 as const,
+        version: 2 as const,
         name: "sample",
         app: {
           command: "/Applications/Sample.app",
@@ -137,7 +139,7 @@ describe("createDeskqaMcpServer", () => {
           {
             id: "step-1",
             action: "click" as const,
-            target: { role: "AXButton", title: "OK" },
+            prompt: "OK button",
           },
         ],
         assertions: [],
@@ -158,7 +160,7 @@ describe("createDeskqaMcpServer", () => {
       approveHeal,
     });
     const client = new Client(
-      { name: "unit-test-client", version: "0.1.0" },
+      { name: "unit-test-client", version: "0.2.0" },
       { capabilities: {} },
     );
     const [clientTransport, serverTransport] =
@@ -192,7 +194,10 @@ describe("createDeskqaMcpServer", () => {
 
       const authorRes = await client.callTool({
         name: "qa_author_test",
-        arguments: { app_path: "/Applications/Sample.app" },
+        arguments: {
+          app_path: "/Applications/Sample.app",
+          prompts: ["OK button"],
+        },
       });
       expect(authorRes.isError).not.toBe(true);
       expect(authorTest).toHaveBeenCalledTimes(1);

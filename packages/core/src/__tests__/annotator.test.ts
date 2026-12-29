@@ -15,9 +15,10 @@ interface PillRect {
 }
 
 function extractPillRects(svg: string): PillRect[] {
+  const withoutDefs = svg.replace(/<defs>[\s\S]*?<\/defs>/g, "");
   const rects: PillRect[] = [];
   const rectRegex = /<rect\s+([^>]+?)\/>/g;
-  for (const match of svg.matchAll(rectRegex)) {
+  for (const match of withoutDefs.matchAll(rectRegex)) {
     const attrs = match[1] ?? "";
     if (attrs.includes("stroke=")) {
       continue;
@@ -100,13 +101,13 @@ describe("annotateScreenshot", () => {
   });
 
   it("picks WCAG-readable foreground ink for light and dark badge fills", () => {
-    expect(pickReadableTextColor("#b91c1c")).toBe("#ffffff");
-    expect(pickReadableTextColor("#b45309")).toBe("#ffffff");
-    expect(pickReadableTextColor("#047857")).toBe("#ffffff");
-    expect(pickReadableTextColor("#f59e0b")).toBe("#111827");
-    expect(pickReadableTextColor("#facc15")).toBe("#111827");
-    expect(pickReadableTextColor("#111")).toBe("#ffffff");
-    expect(pickReadableTextColor("invalid")).toBe("#ffffff");
+    expect(pickReadableTextColor("#b91c1c")).toBe("#fcfbf8");
+    expect(pickReadableTextColor("#b45309")).toBe("#fcfbf8");
+    expect(pickReadableTextColor("#047857")).toBe("#fcfbf8");
+    expect(pickReadableTextColor("#f59e0b")).toBe("#1c1a17");
+    expect(pickReadableTextColor("#facc15")).toBe("#1c1a17");
+    expect(pickReadableTextColor("#111")).toBe("#fcfbf8");
+    expect(pickReadableTextColor("invalid")).toBe("#fcfbf8");
   });
 
   it("computes wider pill widths for CJK/emoji labels and clamps on tiny canvases", () => {
@@ -218,5 +219,108 @@ describe("annotateScreenshot", () => {
       expect(meta.width).toBe(640);
       expect(meta.height).toBe(480);
     }
+  });
+
+  it("clips pill text, renders opaque banners, sanitizes non-hex colors, adjusts mid-luminance fills for AA, and scales font on HiDPI", () => {
+    const svg = buildAnnotationSvg(2560, 1440, [
+      { box: null, label: "Banner warning", color: "#b45309" },
+      { box: [0.1, 0.1, 0.3, 0.3], label: "Mid gray", color: "#808080" },
+      { box: [0.4, 0.1, 0.6, 0.3], label: "Unsafe color", color: 'red" onclick="x' },
+    ]);
+    expect(svg).toContain("<clipPath");
+    expect(svg).toContain('clip-path="url(#deskqa-pill-clip-0)"');
+    expect(svg).toContain('fill-opacity="1"');
+    expect(svg).toContain('font-size="24"');
+    expect(svg).not.toContain('onclick=');
+    // Mid-luminance #808080 must be shifted on the solid label pill AND box stroke/tint
+    expect(svg).not.toContain('fill="#808080"');
+    expect(svg).not.toContain('stroke="#808080"');
+    // Double-halo (#1c1a17 + #fcfbf8) guarantees >= 4.10:1 against any RGB pixel
+    expect(svg).toContain('fill="none" stroke="#1c1a17"');
+    expect(svg).toContain('fill="none" stroke="#fcfbf8"');
+  });
+
+  it("strips ANSI CSI, control chars, and lone surrogates, normalizes/clamps boxes, layers pills above boxes, and evicts colliding overflow pills", () => {
+    const svg = buildAnnotationSvg(640, 480, [
+      {
+        box: [0.8, 0.7, 0.2, 0.1],
+        label: "ANSI \u001b[31m\u001b[?25l\u001b]0;title\u0007\u009b32m\u009d0;osc\u0007\u001b]8;;https://evil.example\u009cerr\u0000\u007F\u0085\uD800ok",
+        color: "#a91d22",
+      },
+    ]);
+    expect(svg).not.toContain("\u001b");
+    expect(svg).not.toContain("[31m");
+    expect(svg).not.toContain("?25l");
+    expect(svg).not.toContain("title");
+    expect(svg).not.toContain("32m");
+    expect(svg).not.toContain("osc");
+    expect(svg).not.toContain("https://evil.example");
+    expect(svg).not.toContain("\u0000");
+    expect(svg).not.toContain("\u007F");
+    expect(svg).not.toContain("\u0085");
+    expect(svg).not.toContain("\uD800");
+    expect(svg).toContain("ANSI errok");
+    // Inverted [0.8,0.7,0.2,0.1] normalized to x=128, y=48, width=384, height=288
+    expect(svg).toContain('x="128" y="48" width="384" height="288"');
+
+    // Degenerate [1,1,1,1] box must stay within viewBox bounds
+    const cornerSvg = buildAnnotationSvg(400, 300, [
+      { box: [1, 1, 1, 1], label: "Corner", color: "#a91d22" },
+    ]);
+    const cornerBox = cornerSvg.match(/<rect x="([0-9.]+)" y="([0-9.]+)" width="([0-9.]+)" height="([0-9.]+)" fill="none" stroke="#1c1a17"/);
+    expect(cornerBox).not.toBeNull();
+    expect(Number(cornerBox![1]) + Number(cornerBox![3])).toBeLessThanOrEqual(400);
+    expect(Number(cornerBox![2]) + Number(cornerBox![4])).toBeLessThanOrEqual(300);
+
+    // Ultra-narrow canvas omits unreadable text pills while keeping box stroke
+    const tiny = buildAnnotationSvg(20, 16, [
+      { box: [0, 0, 1, 1], label: "Tiny", color: "#a91d22" },
+    ]);
+    expect(tiny).toContain("<svg");
+    expect(extractPillRects(tiny)).toHaveLength(0);
+
+    // Aligned findSlot column packing on 400x100 packs next column tightly (no ~76px gap)
+    const packed = buildAnnotationSvg(
+      400,
+      100,
+      Array.from({ length: 6 }, (_, idx) => ({
+        box: null,
+        label: `B${idx}`,
+        color: "#a91d22",
+      }))
+    );
+    const packedPills = extractPillRects(packed);
+    const colXs = Array.from(new Set(packedPills.map((p) => p.x))).sort((a, b) => a - b);
+    expect(colXs.length).toBeGreaterThanOrEqual(2);
+    expect(colXs[1]! - colXs[0]!).toBeLessThanOrEqual(90);
+
+    // Saturated 400x100 (20 banners) and 200x150 (10 clustered boxes):
+    // zero pill overlaps INCLUDING "+N more" badge, and pills render strictly after boxes
+    const saturatedBanners = buildAnnotationSvg(
+      400,
+      100,
+      Array.from({ length: 20 }, (_, idx) => ({
+        box: null,
+        label: `B${idx}`,
+        color: "#a91d22",
+      }))
+    );
+    expect(saturatedBanners).toContain("more</text>");
+    assertNoPillOverlaps(extractPillRects(saturatedBanners));
+
+    const saturatedBoxes = buildAnnotationSvg(
+      200,
+      150,
+      Array.from({ length: 10 }, (_, idx) => ({
+        box: [0.05 + idx * 0.03, 0.05 + idx * 0.03, 0.55 + idx * 0.03, 0.45 + idx * 0.03] as [number, number, number, number],
+        label: `pill-${idx}-label`,
+        color: idx % 2 === 0 ? "#808080" : "#184e77",
+      }))
+    );
+    expect(saturatedBoxes).toContain("more</text>");
+    assertNoPillOverlaps(extractPillRects(saturatedBoxes));
+    const lastBoxIdx = saturatedBoxes.lastIndexOf('fill-opacity="0.14"');
+    const firstTextIdx = saturatedBoxes.indexOf("<text ");
+    expect(firstTextIdx).toBeGreaterThan(lastBoxIdx);
   });
 });

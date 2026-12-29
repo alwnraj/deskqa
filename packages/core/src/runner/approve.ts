@@ -1,10 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { readLockCache, writeLockCache } from "../cache/lock-cache.js";
-import {
-  PatchFileSchema,
-  type LockCache,
-} from "../schema/cache.js";
+import { PatchFileSchema, type LockCache } from "../schema/cache.js";
 
 export interface ApproveHealResult {
   run_id: string;
@@ -61,7 +58,7 @@ export async function approveHeal(
   const now = new Date().toISOString();
   const existingCache = readLockCache(cachePath);
   const nextCache: LockCache = existingCache ?? {
-    version: 1,
+    version: 2,
     suite: patchDoc.suite,
     updatedAt: now,
     steps: {},
@@ -69,10 +66,24 @@ export async function approveHeal(
 
   const patchedSteps: string[] = [];
   for (const patch of patchDoc.patches) {
+    const srcPatchAbs = path.isAbsolute(patch.new_patch_relpath)
+      ? patch.new_patch_relpath
+      : path.resolve(baseDir, patch.new_patch_relpath);
+    const dstPatchAbs = path.isAbsolute(patch.new_anchor.patch_relpath)
+      ? patch.new_anchor.patch_relpath
+      : path.resolve(baseDir, patch.new_anchor.patch_relpath);
+
+    if (fs.existsSync(srcPatchAbs)) {
+      fs.mkdirSync(path.dirname(dstPatchAbs), { recursive: true });
+      fs.copyFileSync(srcPatchAbs, dstPatchAbs);
+    }
+
     nextCache.steps[patch.step_id] = {
       strategy: patch.strategy,
-      ...(patch.new_fingerprint ? { fingerprint: patch.new_fingerprint } : {}),
-      ...(patch.new_pixel_hint ? { pixelHint: patch.new_pixel_hint } : {}),
+      ...(existingCache?.steps[patch.step_id]?.delivery
+        ? { delivery: existingCache.steps[patch.step_id]!.delivery }
+        : {}),
+      anchor: patch.new_anchor,
       updatedAt: now,
     };
     patchedSteps.push(patch.step_id);

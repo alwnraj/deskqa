@@ -6,102 +6,106 @@ from deskqa_train.rl_rewards import compute_box_iou, reward_self_heal, reward_vi
 
 
 class TestRewardSelfHeal:
-    def test_exact_ax_index_match(self) -> None:
+    def test_exact_point_and_box_match(self) -> None:
         truth = {
-            "strategy": "ax_index",
-            "ax_index": 4,
-            "norm_x": None,
-            "norm_y": None,
-            "reasoning": "Target button at index 4.",
+            "norm_x": 0.2,
+            "norm_y": 0.25,
+            "target_box": [0.1, 0.2, 0.3, 0.3],
+            "reasoning": "Target button.",
         }
         pred = {
-            "strategy": "ax_index",
-            "ax_index": 4,
-            "norm_x": None,
-            "norm_y": None,
+            "norm_x": 0.2,
+            "norm_y": 0.25,
+            "target_box": [0.1, 0.2, 0.3, 0.3],
             "reasoning": "Matched primary control.",
         }
         assert reward_self_heal(pred, truth) == 1.0
 
     def test_strips_think_and_code_fence(self) -> None:
         truth = {
-            "strategy": "ax_index",
-            "ax_index": 2,
-            "norm_x": None,
-            "norm_y": None,
+            "norm_x": 0.2,
+            "norm_y": 0.25,
+            "target_norm_box": [0.1, 0.2, 0.3, 0.3],
             "reasoning": "Target button.",
         }
         raw = (
-            "<think>Let me analyze the tree.</think>\n"
+            "<think>Let me analyze the screenshot.</think>\n"
             "```json\n"
-            '{"strategy":"ax_index","ax_index":2,"norm_x":null,"norm_y":null,"reasoning":"Index 2 matches."}\n'
+            '{"norm_x":0.2,"norm_y":0.25,"target_box":[0.1,0.2,0.3,0.3],"reasoning":"Matched button."}\n'
             "```"
         )
         assert reward_self_heal(raw, truth) == 1.0
 
-    def test_wrong_ax_index_gets_small_schema_credit(self) -> None:
+    def test_point_in_box_without_box_gets_0_8(self) -> None:
         truth = {
-            "strategy": "ax_index",
-            "ax_index": 4,
-            "norm_x": None,
-            "norm_y": None,
+            "norm_x": 0.2,
+            "norm_y": 0.25,
+            "target_norm_box": [0.1, 0.2, 0.3, 0.3],
             "reasoning": "Target button.",
         }
         pred = {
-            "strategy": "ax_index",
-            "ax_index": 7,
-            "norm_x": None,
-            "norm_y": None,
-            "reasoning": "Guessed index 7.",
+            "norm_x": 0.18,
+            "norm_y": 0.26,
+            "target_box": None,
+            "reasoning": "Clicked inside target button.",
         }
-        assert reward_self_heal(pred, truth) == pytest.approx(0.1)
+        assert reward_self_heal(pred, truth) == pytest.approx(0.8)
 
-    def test_pixel_fallback_inside_target_box_vs_outside(self) -> None:
+    def test_outside_box_gets_distance_decay_plus_schema_credit(self) -> None:
         truth = {
-            "strategy": "ax_index",
-            "ax_index": 1,
-            "norm_x": None,
-            "norm_y": None,
-            "reasoning": "Target button.",
-            "target_norm_box": [0.1, 0.2, 0.3, 0.3],
-        }
-        inside = {
-            "strategy": "pixel",
-            "ax_index": None,
             "norm_x": 0.2,
             "norm_y": 0.25,
-            "reasoning": "Clicked inside button box.",
+            "target_norm_box": [0.1, 0.2, 0.3, 0.3],
+            "reasoning": "Target button.",
         }
-        outside = {
-            "strategy": "pixel",
-            "ax_index": None,
-            "norm_x": 0.8,
-            "norm_y": 0.8,
-            "reasoning": "Clicked elsewhere.",
+        near = {
+            "norm_x": 0.32,
+            "norm_y": 0.25,
+            "target_box": None,
+            "reasoning": "Slightly right of button.",
         }
-        assert reward_self_heal(inside, truth) == pytest.approx(0.4)
-        assert reward_self_heal(outside, truth) == pytest.approx(0.05)
+        far = {
+            "norm_x": 0.9,
+            "norm_y": 0.9,
+            "target_box": None,
+            "reasoning": "Wrong corner.",
+        }
+        assert 0.1 < reward_self_heal(near, truth) < 0.45
+        assert reward_self_heal(far, truth) == pytest.approx(0.1)
 
-    def test_pixel_truth_distance_decay(self) -> None:
+    def test_partial_box_iou_reward(self) -> None:
         truth = {
-            "strategy": "pixel",
-            "ax_index": None,
+            "norm_x": 0.2,
+            "norm_y": 0.25,
+            "target_norm_box": [0.1, 0.2, 0.3, 0.3],
+            "reasoning": "Target button.",
+        }
+        pred = {
+            "norm_x": 0.2,
+            "norm_y": 0.25,
+            "target_box": [0.15, 0.2, 0.35, 0.3],
+            "reasoning": "Slightly shifted box.",
+        }
+        score = reward_self_heal(pred, truth)
+        assert 0.85 < score < 1.0
+
+    def test_no_truth_box_distance_decay(self) -> None:
+        truth = {
             "norm_x": 0.5,
             "norm_y": 0.5,
+            "target_box": None,
             "reasoning": "Canvas target.",
         }
         exact = {
-            "strategy": "pixel",
-            "ax_index": None,
             "norm_x": 0.5,
             "norm_y": 0.5,
+            "target_box": None,
             "reasoning": "Exact.",
         }
         near = {
-            "strategy": "pixel",
-            "ax_index": None,
             "norm_x": 0.55,
             "norm_y": 0.5,
+            "target_box": None,
             "reasoning": "Near.",
         }
         assert reward_self_heal(exact, truth) == pytest.approx(1.0)
@@ -111,17 +115,17 @@ class TestRewardSelfHeal:
         "bad_pred",
         [
             "not json",
-            '{"strategy":"ax_index","ax_index":-1,"norm_x":null,"norm_y":null,"reasoning":"neg"}',
-            '{"strategy":"ax_index","ax_index":1,"norm_x":0.5,"norm_y":null,"reasoning":"bad"}',
-            '{"strategy":"ax_index","ax_index":1,"norm_x":null,"norm_y":null,"reasoning":"ok","extra":1}',
+            '{"strategy":"ax_index","ax_index":1,"norm_x":null,"norm_y":null,"reasoning":"legacy"}',
+            '{"norm_x":1.5,"norm_y":0.5,"target_box":null,"reasoning":"oob"}',
+            '{"norm_x":0.5,"norm_y":0.5,"target_box":[0.4,0.4,0.2,0.5],"reasoning":"bad box"}',
+            '{"norm_x":0.5,"norm_y":0.5,"target_box":null,"reasoning":"ok","extra":1}',
         ],
     )
     def test_invalid_returns_zero(self, bad_pred: str) -> None:
         truth = {
-            "strategy": "ax_index",
-            "ax_index": 1,
-            "norm_x": None,
-            "norm_y": None,
+            "norm_x": 0.5,
+            "norm_y": 0.5,
+            "target_box": [0.4, 0.4, 0.6, 0.6],
             "reasoning": "Target.",
         }
         assert reward_self_heal(bad_pred, truth) == 0.0

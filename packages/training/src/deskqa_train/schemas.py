@@ -9,12 +9,9 @@ from pydantic import (
     ConfigDict,
     Field,
     StrictBool,
-    StrictInt,
     StrictStr,
     model_validator,
 )
-
-GroundingStrategy = Literal["ax_index", "pixel"]
 
 BugCategory = Literal[
     "none",
@@ -46,37 +43,36 @@ FiniteUnitFloat = Annotated[
     Field(ge=0.0, le=1.0, allow_inf_nan=False),
 ]
 
-NonNegativeStrictInt = Annotated[StrictInt, Field(ge=0)]
+NormalizedBox = tuple[
+    FiniteUnitFloat,
+    FiniteUnitFloat,
+    FiniteUnitFloat,
+    FiniteUnitFloat,
+]
+
 NonEmptyStrictStr = Annotated[StrictStr, Field(min_length=1)]
 
 
+def _validate_box_order(box: NormalizedBox | None, field_name: str) -> None:
+    if box is not None:
+        x1, y1, x2, y2 = box
+        if not (x1 < x2 and y1 < y2):
+            raise ValueError(f"{field_name} must satisfy x1 < x2 and y1 < y2.")
+
+
 class GroundingAction(BaseModel):
-    """Strict grounding / self-heal action schema matching packages/core Zod schema."""
+    """Strict pure-vision grounding / self-heal action schema matching packages/core Zod schema."""
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
-    strategy: GroundingStrategy
-    ax_index: NonNegativeStrictInt | None
-    norm_x: FiniteUnitFloat | None
-    norm_y: FiniteUnitFloat | None
+    norm_x: FiniteUnitFloat
+    norm_y: FiniteUnitFloat
+    target_box: NormalizedBox | None
     reasoning: NonEmptyStrictStr
 
     @model_validator(mode="after")
     def _validate_cross_fields(self) -> GroundingAction:
-        if self.strategy == "ax_index":
-            if self.ax_index is None:
-                raise ValueError("ax_index must be provided when strategy is 'ax_index'.")
-            if self.norm_x is not None or self.norm_y is not None:
-                raise ValueError(
-                    "norm_x and norm_y must be null when strategy is 'ax_index'."
-                )
-        elif self.strategy == "pixel":
-            if self.ax_index is not None:
-                raise ValueError("ax_index must be null when strategy is 'pixel'.")
-            if self.norm_x is None or self.norm_y is None:
-                raise ValueError(
-                    "norm_x and norm_y must both be provided when strategy is 'pixel'."
-                )
+        _validate_box_order(self.target_box, "target_box")
         return self
 
 
@@ -88,22 +84,12 @@ class VisualBugTriage(BaseModel):
     has_bug: StrictBool
     bug_category: BugCategory
     severity: BugSeverity
-    evidence_box: tuple[
-        FiniteUnitFloat,
-        FiniteUnitFloat,
-        FiniteUnitFloat,
-        FiniteUnitFloat,
-    ] | None
+    evidence_box: NormalizedBox | None
     reasoning: NonEmptyStrictStr
 
     @model_validator(mode="after")
     def _validate_cross_fields(self) -> VisualBugTriage:
-        if self.evidence_box is not None:
-            x1, y1, x2, y2 = self.evidence_box
-            if not (x1 < x2 and y1 < y2):
-                raise ValueError(
-                    "evidence_box must satisfy x1 < x2 and y1 < y2."
-                )
+        _validate_box_order(self.evidence_box, "evidence_box")
 
         if not self.has_bug:
             if self.bug_category != "none":

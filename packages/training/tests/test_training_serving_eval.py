@@ -203,17 +203,16 @@ class TestServeMlx:
 class TestEvalBenchmark:
     def test_strip_think_and_extract_json(self) -> None:
         raw = (
-            "<think>\nLet me analyze the sidebar button.\n</think>\n"
+            "<think>\nLet me analyze the screenshot.\n</think>\n"
             "```json\n"
-            '{"strategy":"ax_index","ax_index":2,"norm_x":null,"norm_y":null,"reasoning":"Matched button."}\n'
+            '{"norm_x":0.25,"norm_y":0.4,"target_box":[0.15,0.35,0.35,0.45],"reasoning":"Matched button."}\n'
             "```"
         )
         parsed = eval_benchmark.strip_think_and_extract_json(raw)
         assert parsed == {
-            "strategy": "ax_index",
-            "ax_index": 2,
-            "norm_x": None,
-            "norm_y": None,
+            "norm_x": 0.25,
+            "norm_y": 0.4,
+            "target_box": [0.15, 0.35, 0.35, 0.45],
             "reasoning": "Matched button.",
         }
 
@@ -227,10 +226,10 @@ class TestEvalBenchmark:
             "template_id": "invoice_app",
             "theme_id": "dark_compact",
             "truth": {
-                "strategy": "ax_index",
-                "ax_index": 3,
-                "norm_x": None,
-                "norm_y": None,
+                "norm_x": 0.25,
+                "norm_y": 0.4,
+                "target_box": [0.15, 0.35, 0.35, 0.45],
+                "target_norm_box": [0.15, 0.35, 0.35, 0.45],
                 "reasoning": "Target button",
             },
         }
@@ -250,7 +249,7 @@ class TestEvalBenchmark:
 
         r1 = eval_benchmark.evaluate_prediction(
             sh_row,
-            '<think>ok</think>{"strategy":"ax_index","ax_index":3,"norm_x":null,"norm_y":null,"reasoning":"Found"}',
+            '<think>ok</think>{"norm_x":0.25,"norm_y":0.4,"target_box":[0.15,0.35,0.35,0.45],"reasoning":"Found"}',
             120.0,
         )
         r2 = eval_benchmark.evaluate_prediction(
@@ -268,7 +267,8 @@ class TestEvalBenchmark:
         assert metrics["total"] == 3
         assert metrics["schema_valid_count"] == 2
         assert metrics["schema_valid_rate"] == pytest.approx(0.6667, abs=1e-4)
-        assert metrics["self_heal"]["exact_ax_index_accuracy"] == 1.0
+        assert metrics["self_heal"]["point_in_box_accuracy"] == 1.0
+        assert metrics["self_heal"]["mean_box_iou"] == 1.0
         assert metrics["visual_bug"]["has_bug_accuracy"] == 0.5
         assert metrics["visual_bug"]["category_accuracy"] == 0.5
         assert metrics["avg_latency_ms"] == pytest.approx(130.0, abs=0.01)
@@ -287,7 +287,8 @@ class TestEvalBenchmark:
         assert md_path.exists()
         md_text = md_path.read_text(encoding="utf-8")
         assert "| Schema-Valid Rate | 66.7% | 66.7% | +0.0 pp |" in md_text
-        assert "| Self-Heal Exact `ax_index` Acc (1) |" in md_text
+        assert "| Self-Heal Point-in-Box Acc (1) |" in md_text
+        assert "| Self-Heal Mean Box IoU |" in md_text
 
     def test_missing_adapter_raises(self, tmp_path: Path) -> None:
         with pytest.raises(FileNotFoundError, match="Specialist adapter weights not found"):

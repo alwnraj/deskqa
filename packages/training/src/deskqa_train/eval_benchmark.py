@@ -12,7 +12,11 @@ from typing import Any
 from pydantic import ValidationError
 
 from deskqa_train.generate_dataset import find_repo_root
-from deskqa_train.rl_rewards import reward_self_heal, reward_visual_bug
+from deskqa_train.rl_rewards import (
+    compute_box_iou,
+    reward_self_heal,
+    reward_visual_bug,
+)
 from deskqa_train.schemas import GroundingAction, VisualBugTriage
 
 DEFAULT_EVAL_MODEL = "mlx-community/Qwen3.5-2B-4bit"
@@ -75,7 +79,8 @@ def evaluate_prediction(
 
     schema_valid = False
     error_detail: str | None = None
-    exact_ax_index: bool | None = None
+    point_in_box: bool | None = None
+    box_iou: float | None = None
     has_bug_match: bool | None = None
     category_match: bool | None = None
     reward = 0.0
@@ -88,11 +93,18 @@ def evaluate_prediction(
                 pred = GroundingAction.model_validate(parsed)
                 schema_valid = True
                 reward = reward_self_heal(parsed, truth)
-                if truth.get("strategy") == "ax_index":
-                    exact_ax_index = (
-                        pred.strategy == "ax_index"
-                        and pred.ax_index == truth.get("ax_index")
+                raw_box = truth.get("target_norm_box") or truth.get("target_box")
+                if isinstance(raw_box, (list, tuple)) and len(raw_box) == 4:
+                    x1, y1, x2, y2 = (float(v) for v in raw_box)
+                    point_in_box = (
+                        x1 <= pred.norm_x <= x2 and y1 <= pred.norm_y <= y2
                     )
+                    if pred.target_box is not None:
+                        box_iou = round(
+                            compute_box_iou(pred.target_box, (x1, y1, x2, y2)), 6
+                        )
+                    else:
+                        box_iou = 0.0
             except ValidationError as exc:
                 error_detail = str(exc)
     elif task_type == "visual_bug":
@@ -117,7 +129,8 @@ def evaluate_prediction(
         "theme_id": str(row["theme_id"]),
         "schema_valid": schema_valid,
         "reward": round(float(reward), 6),
-        "exact_ax_index": exact_ax_index,
+        "point_in_box": point_in_box,
+        "box_iou": box_iou,
         "has_bug_match": has_bug_match,
         "category_match": category_match,
         "latency_ms": round(float(latency_ms), 2),
@@ -141,8 +154,9 @@ def aggregate_metrics(records: list[dict[str, Any]]) -> dict[str, Any]:
     sh = [r for r in records if r["task_type"] == "self_heal"]
     vb = [r for r in records if r["task_type"] == "visual_bug"]
 
-    sh_ax_eval = [r for r in sh if r["exact_ax_index"] is not None]
-    sh_exact = sum(1 for r in sh_ax_eval if r["exact_ax_index"])
+    sh_box_eval = [r for r in sh if r["point_in_box"] is not None]
+    sh_hit = sum(1 for r in sh_box_eval if r["point_in_box"])
+    sh_ious = [float(r["box_iou"]) for r in sh if r["box_iou"] is not None]
 
     vb_has_bug_ok = sum(1 for r in vb if r["has_bug_match"] is True)
     vb_cat_ok = sum(1 for r in vb if r["category_match"] is True)
@@ -162,7 +176,8 @@ def aggregate_metrics(records: list[dict[str, Any]]) -> dict[str, Any]:
             "schema_valid_rate": _safe_rate(
                 sum(1 for r in sh if r["schema_valid"]), len(sh)
             ),
-            "exact_ax_index_accuracy": _safe_rate(sh_exact, len(sh_ax_eval)),
+            "point_in_box_accuracy": _safe_rate(sh_hit, len(sh_box_eval)),
+            "mean_box_iou": _safe_mean(sh_ious),
             "mean_reward": _safe_mean([float(r["reward"]) for r in sh]),
         },
         "visual_bug": {
@@ -322,7 +337,8 @@ def render_eval_markdown(report: dict[str, Any]) -> str:
         "| Metric | Base | Specialist | Delta |",
         "| --- | ---: | ---: | ---: |",
         f"| Schema-Valid Rate | {_fmt_pct(base['schema_valid_rate'])} | {_fmt_pct(spec['schema_valid_rate'])} | {_fmt_delta_pct(base['schema_valid_rate'], spec['schema_valid_rate'])} |",
-        f"| Self-Heal Exact `ax_index` Acc ({base['self_heal']['count']}) | {_fmt_pct(base['self_heal']['exact_ax_index_accuracy'])} | {_fmt_pct(spec['self_heal']['exact_ax_index_accuracy'])} | {_fmt_delta_pct(base['self_heal']['exact_ax_index_accuracy'], spec['self_heal']['exact_ax_index_accuracy'])} |",
+        f"| Self-Heal Point-in-Box Acc ({base['self_heal']['count']}) | {_fmt_pct(base['self_heal']['point_in_box_accuracy'])} | {_fmt_pct(spec['self_heal']['point_in_box_accuracy'])} | {_fmt_delta_pct(base['self_heal']['point_in_box_accuracy'], spec['self_heal']['point_in_box_accuracy'])} |",
+        f"| Self-Heal Mean Box IoU | {base['self_heal']['mean_box_iou']:.4f} | {spec['self_heal']['mean_box_iou']:.4f} | {_fmt_delta_float(base['self_heal']['mean_box_iou'], spec['self_heal']['mean_box_iou'])} |",
         f"| Self-Heal Mean Reward | {base['self_heal']['mean_reward']:.4f} | {spec['self_heal']['mean_reward']:.4f} | {_fmt_delta_float(base['self_heal']['mean_reward'], spec['self_heal']['mean_reward'])} |",
         f"| Visual Bug `has_bug` Acc ({base['visual_bug']['count']}) | {_fmt_pct(base['visual_bug']['has_bug_accuracy'])} | {_fmt_pct(spec['visual_bug']['has_bug_accuracy'])} | {_fmt_delta_pct(base['visual_bug']['has_bug_accuracy'], spec['visual_bug']['has_bug_accuracy'])} |",
         f"| Visual Bug Category Acc | {_fmt_pct(base['visual_bug']['category_accuracy'])} | {_fmt_pct(spec['visual_bug']['category_accuracy'])} | {_fmt_delta_pct(base['visual_bug']['category_accuracy'], spec['visual_bug']['category_accuracy'])} |",

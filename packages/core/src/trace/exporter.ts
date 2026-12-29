@@ -45,7 +45,6 @@ export function sanitizeTraceString(
     }
   }
 
-  // Scrub macOS /Users/<name> and Windows C:\Users\<name> paths
   out = out.replace(/\/Users\/[^/\\\s"']+/g, "/home/user");
   out = out.replace(/[A-Za-z]:\\Users\\[^/\\\s"']+/g, "C:\\Users\\user");
 
@@ -109,9 +108,16 @@ export async function exportTraces(
       continue;
     }
 
-    const bundle = TraceBundleSchema.parse(
-      JSON.parse(fs.readFileSync(traceJsonPath, "utf8"))
-    );
+    const raw = JSON.parse(fs.readFileSync(traceJsonPath, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    if (raw["version"] !== 2) {
+      // Skip legacy v1 AX traces
+      continue;
+    }
+
+    const bundle = TraceBundleSchema.parse(raw);
 
     for (const step of bundle.steps) {
       if (step.verified_by_assertions !== true) {
@@ -126,7 +132,9 @@ export async function exportTraces(
         theme_id: slugifySuiteName(bundle.suite),
         screenshot_path: step.screenshot_relpath,
         instruction: step.instruction,
-        pruned_ax_tree: step.pruned_ax_tree,
+        ...(step.target_norm_box !== undefined
+          ? { target_norm_box: step.target_norm_box }
+          : {}),
         grounding_action: step.grounding_action,
         verified_by_assertions: true,
       };

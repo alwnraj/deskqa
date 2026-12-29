@@ -33,6 +33,7 @@ export const qaAuthorTestInputSchema = {
   name: z.string().optional(),
   output_path: z.string().optional(),
   test_profile_dir: z.string().optional(),
+  prompts: z.array(z.string().min(1)).optional(),
 };
 
 export const qaApproveHealInputSchema = {
@@ -73,7 +74,7 @@ export function createDeskqaMcpServer(
 
   const server = new McpServer({
     name: "deskqa",
-    version: "0.1.0",
+    version: "0.2.0",
   });
 
   server.tool(
@@ -98,7 +99,7 @@ export function createDeskqaMcpServer(
 
   server.tool(
     "qa_inspect_failure",
-    "Inspect diagnostics, logs, AX snapshots, and screenshots for a DeskQA run.",
+    "Inspect visual timeline, report.html path, patch diff, logs, and screenshots for a DeskQA run.",
     qaInspectFailureInputSchema,
     async (input) => {
       try {
@@ -115,7 +116,7 @@ export function createDeskqaMcpServer(
 
   server.tool(
     "qa_author_test",
-    "Inspect a live application accessibility tree and author a draft .qa.yaml suite.",
+    "Inspect a live application screenshot and author a draft vision-only .qa.yaml v2 suite.",
     qaAuthorTestInputSchema,
     async (input) => {
       try {
@@ -124,6 +125,7 @@ export function createDeskqaMcpServer(
           name: input.name,
           outputPath: input.output_path,
           testProfileDir: input.test_profile_dir,
+          prompts: input.prompts,
           cwd: process.cwd(),
         });
         return formatToolResult(authored);

@@ -159,13 +159,6 @@ export function isElectronOrChromiumTarget(command: string, args: string[]): boo
   return false;
 }
 
-export function injectRendererAccessibilityFlag(args: string[]): string[] {
-  if (args.includes("--force-renderer-accessibility")) {
-    return [...args];
-  }
-  return ["--force-renderer-accessibility", ...args];
-}
-
 export interface LaunchCommandSpec {
   binPath: string;
   args: string[];
@@ -186,11 +179,10 @@ export function prepareLaunchCommand(
   const isElectronCmd = base === "electron";
   const binPath = isElectronCmd ? resolveElectronBinary(targetDir) : trimmed;
   const isElectron = isElectronCmd || isElectronOrChromiumTarget(binPath, args);
-  const finalArgs = isElectron ? injectRendererAccessibilityFlag(args) : [...args];
 
   return {
     binPath,
-    args: finalArgs,
+    args: [...args],
     isElectron,
   };
 }

@@ -5,16 +5,15 @@ import os from "node:os";
 import path from "node:path";
 import {
   ActionEffect,
+  ClickButton,
   InputDeliveryMode,
   ScrollDirection,
   type CuaDriverLike,
-  type WindowBounds,
 } from "@trycua/cua-driver";
 import YAML from "yaml";
-import { matchFingerprint } from "../cache/fingerprint.js";
 import {
-  buildFingerprintFromElement,
-  buildPixelHintFromElement,
+  getCachePatchRelPath,
+  getCachePatchesDir,
   getCachePath,
   readLockCache,
   slugifySuiteName,
@@ -22,26 +21,31 @@ import {
 } from "../cache/lock-cache.js";
 import {
   DriverAdapter,
-  type DriverSnapshot,
+  formatDriverError,
+  type VisualSnapshot,
 } from "../driver/adapter.js";
-import type { PrunedAxElement } from "../driver/ax-pruner.js";
 import {
   launchManagedProcess,
   type ManagedProcess,
 } from "../driver/process-manager.js";
 import { annotateScreenshot } from "../evidence/annotator.js";
+import { writeHtmlReport } from "../evidence/html-report.js";
 import {
   PatchFileSchema,
   RunSummarySchema,
+  RunTimelineSchema,
   type CachedStep,
-  type Fingerprint,
   type LockCache,
   type PatchEntry,
+  type PatchFile,
   type RunSummary,
   type RunSummaryAssertion,
   type RunSummaryStep,
+  type RunTimeline,
+  type TimelineStep,
+  type VisualAnchor,
 } from "../schema/cache.js";
-import type { GroundingAction } from "../schema/grounding.js";
+import type { GroundingAction, NormalizedBox } from "../schema/grounding.js";
 import {
   QaSpecSchema,
   normalizeRunMode,
@@ -52,8 +56,17 @@ import {
 } from "../schema/qa-spec.js";
 import { TraceBundleSchema } from "../schema/trace.js";
 import type { VisualBugTriage } from "../schema/triage.js";
+import { computeFrameMad } from "../vision/frame-diff.js";
+import {
+  cropVisualPatch,
+  matchPatchAtAnchor,
+  normalizeBoxAroundPoint,
+  searchPatchInWindow,
+} from "../vision/patch-matcher.js";
 import { VlmClient } from "../vlm/client.js";
 import { evaluateDeterministicAssertions } from "./assertions.js";
+
+const COMPACT_SUMMARY_MAX_CHARS = 1800;
 
 export interface RunSuiteOptions {
   mode?: RunModeInput;
@@ -97,78 +110,17 @@ function resolveDeliveryMode(step: QaStep): InputDeliveryMode {
     : InputDeliveryMode.Background;
 }
 
-export function buildStepInstruction(
-  step: QaStep,
-  missedFingerprint?: Fingerprint
-): string {
+export function buildStepInstruction(step: QaStep): string {
   const parts: string[] = [`Action: ${step.action}`];
-
-  if (step.target?.role) {
-    parts.push(`role=${step.target.role}`);
-  }
-  if (step.target?.title) {
-    parts.push(`title=${JSON.stringify(step.target.title)}`);
-  }
-  if (step.target?.identifier) {
-    parts.push(`identifier=${step.target.identifier}`);
-  }
-  if (step.target?.description) {
-    parts.push(`description=${JSON.stringify(step.target.description)}`);
-  }
-  if (step.action === "type" && step.value !== undefined) {
-    parts.push(`value=${JSON.stringify(step.value)}`);
-  }
-  if (missedFingerprint) {
-    const prevParts: string[] = [`role=${missedFingerprint.role}`];
-    if (missedFingerprint.title) {
-      prevParts.push(`title=${JSON.stringify(missedFingerprint.title)}`);
-    }
-    if (missedFingerprint.identifier) {
-      prevParts.push(`identifier=${missedFingerprint.identifier}`);
-    }
-    if (missedFingerprint.ancestor_roles.length > 0) {
-      prevParts.push(`ancestors=${missedFingerprint.ancestor_roles.join(">")}`);
-    }
-    parts.push(`previous_target=(${prevParts.join(", ")})`);
-  }
-  if (parts.length === 1) {
+  if (step.prompt) {
+    parts.push(step.prompt);
+  } else {
     parts.push(`step=${step.id}`);
   }
-
-  return parts.join(" | ");
-}
-
-function findElementAtNormalizedPixel(
-  elements: PrunedAxElement[],
-  normX: number,
-  normY: number,
-  windowBounds?: WindowBounds | null
-): PrunedAxElement | null {
-  if (!windowBounds || windowBounds.width <= 0 || windowBounds.height <= 0) {
-    return null;
+  if (step.action === "type" && step.value !== undefined) {
+    parts.push(`(text to type: ${JSON.stringify(step.value)})`);
   }
-  const px = windowBounds.x + normX * windowBounds.width;
-  const py = windowBounds.y + normY * windowBounds.height;
-
-  const hits = elements
-    .filter((el) => {
-      if (!el.frame) {
-        return false;
-      }
-      return (
-        px >= el.frame.x &&
-        px <= el.frame.x + el.frame.w &&
-        py >= el.frame.y &&
-        py <= el.frame.y + el.frame.h
-      );
-    })
-    .sort((a, b) => {
-      const areaA = (a.frame?.w ?? 0) * (a.frame?.h ?? 0);
-      const areaB = (b.frame?.w ?? 0) * (b.frame?.h ?? 0);
-      return areaA - areaB;
-    });
-
-  return hits[0] ?? null;
+  return parts.join(" | ");
 }
 
 function parseScrollDirection(step: QaStep): ScrollDirection {
@@ -180,45 +132,98 @@ function parseScrollDirection(step: QaStep): ScrollDirection {
   return dx < 0 ? ScrollDirection.Left : ScrollDirection.Right;
 }
 
-async function executeElementAction(
+function fitCompactSummary(summary: RunSummary): RunSummary {
+  const serialize = (s: RunSummary) => JSON.stringify(s, null, 2);
+  let candidate: RunSummary = structuredClone(summary);
+  if (serialize(candidate).length <= COMPACT_SUMMARY_MAX_CHARS) {
+    return RunSummarySchema.parse(candidate);
+  }
+
+  // Stage 1: shorten assertion details and visual_bug reasoning
+  candidate.assertions = candidate.assertions.map((a) => ({
+    ...a,
+    detail: a.detail.length > 80 ? `${a.detail.slice(0, 77)}...` : a.detail,
+  }));
+  if (candidate.visual_bug && candidate.visual_bug.reasoning.length > 80) {
+    candidate.visual_bug = {
+      ...candidate.visual_bug,
+      reasoning: `${candidate.visual_bug.reasoning.slice(0, 77)}...`,
+    };
+  }
+  if (serialize(candidate).length <= COMPACT_SUMMARY_MAX_CHARS) {
+    return RunSummarySchema.parse(candidate);
+  }
+
+  // Stage 2: aggressively cap strings & drop long endpoint strings if needed
+  candidate.assertions = candidate.assertions.map((a) => ({
+    ...a,
+    detail: a.detail.length > 36 ? `${a.detail.slice(0, 33)}...` : a.detail,
+  }));
+  if (candidate.visual_bug && candidate.visual_bug.reasoning.length > 36) {
+    candidate.visual_bug = {
+      ...candidate.visual_bug,
+      reasoning: `${candidate.visual_bug.reasoning.slice(0, 33)}...`,
+    };
+  }
+  if (serialize(candidate).length <= COMPACT_SUMMARY_MAX_CHARS) {
+    return RunSummarySchema.parse(candidate);
+  }
+
+  // Stage 3: compact step & assertion arrays while preserving patch_path / report_path
+  if (candidate.steps.length > 8) {
+    candidate.steps = candidate.steps.slice(-8);
+  }
+  if (candidate.assertions.length > 6) {
+    const failed = candidate.assertions.filter((a) => !a.ok);
+    const passed = candidate.assertions.filter((a) => a.ok);
+    candidate.assertions = [...failed, ...passed].slice(0, 6);
+  }
+  if (candidate.vlm_base_url && candidate.vlm_base_url.length > 64) {
+    candidate.vlm_base_url = `${candidate.vlm_base_url.slice(0, 61)}...`;
+  }
+  if (candidate.vlm_model && candidate.vlm_model.length > 64) {
+    candidate.vlm_model = `${candidate.vlm_model.slice(0, 61)}...`;
+  }
+  if (serialize(candidate).length <= COMPACT_SUMMARY_MAX_CHARS) {
+    return RunSummarySchema.parse(candidate);
+  }
+
+  candidate.assertions = candidate.assertions.map((a) => ({
+    ...a,
+    detail: a.ok ? "ok" : "failed",
+  }));
+  return RunSummarySchema.parse(candidate);
+}
+
+function isStepPointerAction(action: QaStep["action"]): boolean {
+  return (
+    action === "click" ||
+    action === "double_click" ||
+    action === "right_click" ||
+    action === "type" ||
+    action === "scroll"
+  );
+}
+
+async function executeVisualAction(
   adapter: DriverAdapter,
   pid: number,
   windowId: bigint,
   step: QaStep,
-  element: PrunedAxElement,
-  windowBounds?: WindowBounds | null
+  normX: number,
+  normY: number,
+  targetBox: NormalizedBox | null,
+  existingSnap: VisualSnapshot
 ): Promise<void> {
-  if (!element.element_token) {
-    throw new Error(
-      `Element [${element.ax_index}] (${element.role}) has no element_token.`
-    );
-  }
   const deliveryMode = resolveDeliveryMode(step);
-  const resolveAfterRefresh = (els: PrunedAxElement[]): PrunedAxElement | null => {
-    if (element.automation_id) {
-      const byId = els.find((e) => e.automation_id === element.automation_id);
-      if (byId) return byId;
-    }
-    if (element.label) {
-      const byRoleLabel = els.find(
-        (e) => e.role === element.role && e.label === element.label
-      );
-      if (byRoleLabel) return byRoleLabel;
-    }
-    return (
-      els.find(
-        (e) =>
-          e.role === element.role && e.sibling_index === element.sibling_index
-      ) ?? null
-    );
-  };
 
   switch (step.action) {
     case "click": {
-      const res = await adapter.clickElement(pid, windowId, element.element_token, {
+      const res = await adapter.clickNormalizedPixel(pid, windowId, normX, normY, {
         deliveryMode,
-        previousElement: element,
-        resolveElementAfterRefresh: resolveAfterRefresh,
+        button: ClickButton.Left,
+        count: 1,
+        existingSnap,
       });
       if (res.effect === ActionEffect.Refused) {
         throw new Error(
@@ -228,43 +233,46 @@ async function executeElementAction(
       return;
     }
     case "double_click": {
-      const res = await adapter.doubleClickElement(
-        pid,
-        windowId,
-        element.element_token,
-        {
-          deliveryMode,
-          previousElement: element,
-          resolveElementAfterRefresh: resolveAfterRefresh,
-        }
-      );
-      if (res.isError) {
-        throw new Error(`double_click failed: ${res.errorCode ?? res.text}`);
+      const res = await adapter.clickNormalizedPixel(pid, windowId, normX, normY, {
+        deliveryMode,
+        button: ClickButton.Left,
+        count: 2,
+        existingSnap,
+      });
+      if (res.effect === ActionEffect.Refused) {
+        throw new Error(
+          `Double-click refused: ${res.error?.code ?? "unknown"} ${res.error?.hint ?? ""}`.trim()
+        );
       }
       return;
     }
     case "right_click": {
-      const res = await adapter.rightClickElement(
-        pid,
-        windowId,
-        element.element_token,
-        {
-          deliveryMode,
-          previousElement: element,
-          resolveElementAfterRefresh: resolveAfterRefresh,
-        }
-      );
-      if (res.isError) {
-        throw new Error(`right_click failed: ${res.errorCode ?? res.text}`);
+      const res = await adapter.clickNormalizedPixel(pid, windowId, normX, normY, {
+        deliveryMode,
+        button: ClickButton.Right,
+        count: 1,
+        existingSnap,
+      });
+      if (res.effect === ActionEffect.Refused) {
+        throw new Error(
+          `Right-click refused: ${res.error?.code ?? "unknown"} ${res.error?.hint ?? ""}`.trim()
+        );
       }
       return;
     }
     case "type": {
-      const res = await adapter.typeText(pid, windowId, step.value ?? "", {
-        targetElement: element,
-        deliveryMode,
-        resolveElementAfterRefresh: resolveAfterRefresh,
-      });
+      const res = await adapter.typeTextAtNormalizedPixel(
+        pid,
+        windowId,
+        normX,
+        normY,
+        step.value ?? "",
+        {
+          deliveryMode,
+          targetBox,
+          existingSnap,
+        }
+      );
       if (res.isError) {
         throw new Error(`type failed: ${res.errorCode ?? res.text}`);
       }
@@ -289,12 +297,8 @@ async function executeElementAction(
       return;
     }
     case "scroll": {
-      const x = element.frame && windowBounds
-        ? Math.round(element.frame.x - windowBounds.x + element.frame.w / 2)
-        : Math.round((windowBounds?.width ?? 400) / 2);
-      const y = element.frame && windowBounds
-        ? Math.round(element.frame.y - windowBounds.y + element.frame.h / 2)
-        : Math.round((windowBounds?.height ?? 300) / 2);
+      const x = Math.round(normX * existingSnap.screenshot_width);
+      const y = Math.round(normY * existingSnap.screenshot_height);
       const res = await adapter.scroll(
         pid,
         windowId,
@@ -314,277 +318,129 @@ async function executeElementAction(
   }
 }
 
-async function executePixelFallbackAction(
-  adapter: DriverAdapter,
-  pid: number,
-  windowId: bigint,
-  step: QaStep,
-  normX: number,
-  normY: number
-): Promise<void> {
-  const deliveryMode = resolveDeliveryMode(step);
-  const res = await adapter.clickNormalizedPixel(
-    pid,
-    windowId,
-    normX,
-    normY,
-    deliveryMode
-  );
-  if (res.effect === ActionEffect.Refused) {
-    throw new Error(
-      `Pixel click refused: ${res.error?.code ?? "unknown"} ${res.error?.hint ?? ""}`.trim()
-    );
-  }
-  if (step.action === "type") {
-    const typeRes = await adapter.typeText(pid, windowId, step.value ?? "");
-    if (typeRes.isError) {
-      throw new Error(`type after pixel focus failed: ${typeRes.errorCode ?? typeRes.text}`);
-    }
-  }
-}
-
-function elementToNormBox(
-  el: PrunedAxElement | null,
-  windowBounds?: WindowBounds | null
-): [number, number, number, number] | null {
-  if (!el?.frame || !windowBounds || windowBounds.width <= 0 || windowBounds.height <= 0) {
-    return null;
-  }
-  const clamp = (n: number): number => Math.min(1, Math.max(0, n));
-  const x1 = clamp((el.frame.x - windowBounds.x) / windowBounds.width);
-  const y1 = clamp((el.frame.y - windowBounds.y) / windowBounds.height);
-  const x2 = clamp((el.frame.x + el.frame.w - windowBounds.x) / windowBounds.width);
-  const y2 = clamp((el.frame.y + el.frame.h - windowBounds.y) / windowBounds.height);
-  if (x1 >= x2 || y1 >= y2) {
-    return null;
-  }
-  return [x1, y1, x2, y2];
-}
-
-function truncateStr(s: string, maxLen: number): string {
-  if (s.length <= maxLen) {
-    return s;
-  }
-  return `${s.slice(0, Math.max(0, maxLen - 3))}...`;
-}
-
-export function fitCompactSummary(summary: RunSummary): RunSummary {
-  const maxChars = 1800;
-  const serializedLength = (candidate: RunSummary): number =>
-    `${JSON.stringify(candidate, null, 2)}\n`.length;
-
-  let candidate: RunSummary = {
-    ...summary,
-    assertions: summary.assertions.map((a) => ({
-      ...a,
-      detail: truncateStr(a.detail, 120),
-    })),
-    visual_bug: summary.visual_bug
-      ? {
-          ...summary.visual_bug,
-          reasoning: truncateStr(summary.visual_bug.reasoning, 160),
-        }
-      : null,
-  };
-
-  if (serializedLength(candidate) <= maxChars) {
-    return candidate;
-  }
-
-  candidate = {
-    ...candidate,
-    assertions: candidate.assertions.map((a) => ({
-      ...a,
-      detail: truncateStr(a.detail, 48),
-    })),
-    visual_bug: candidate.visual_bug
-      ? {
-          ...candidate.visual_bug,
-          reasoning: truncateStr(candidate.visual_bug.reasoning, 64),
-        }
-      : null,
-  };
-
-  if (serializedLength(candidate) <= maxChars) {
-    return candidate;
-  }
-
-  candidate = {
-    ...candidate,
-    assertions: candidate.assertions.map((a) => ({
-      ...a,
-      detail: truncateStr(a.detail, 20),
-    })),
-    visual_bug: candidate.visual_bug
-      ? {
-          ...candidate.visual_bug,
-          reasoning: truncateStr(candidate.visual_bug.reasoning, 32),
-        }
-      : null,
-  };
-
-  if (serializedLength(candidate) <= maxChars) {
-    return candidate;
-  }
-
-  candidate = {
-    ...candidate,
-    vlm_base_url:
-      candidate.vlm_base_url !== null
-        ? truncateStr(candidate.vlm_base_url, 64)
-        : null,
-    vlm_model:
-      candidate.vlm_model !== null ? truncateStr(candidate.vlm_model, 64) : null,
-  };
-
-  if (serializedLength(candidate) <= maxChars) {
-    return candidate;
-  }
-
-  candidate = {
-    ...candidate,
-    vlm_base_url:
-      candidate.vlm_base_url !== null
-        ? truncateStr(candidate.vlm_base_url, 32)
-        : null,
-    vlm_model:
-      candidate.vlm_model !== null ? truncateStr(candidate.vlm_model, 32) : null,
-  };
-
-  return candidate;
-}
-
 export async function runSuite(
   specPath: string,
   options?: RunSuiteOptions
 ): Promise<RunSuiteResult> {
   const startedAt = Date.now();
   const cwd = options?.cwd ?? process.cwd();
-
-  if (options?.vm === "lume") {
+  const vm = options?.vm ?? "local";
+  if (vm === "lume") {
     checkLumeAvailability();
   }
 
   const absSpecPath = path.resolve(cwd, specPath);
-  const rawYaml = fs.readFileSync(absSpecPath, "utf8");
-  const spec: QaSpec = QaSpecSchema.parse(YAML.parse(rawYaml));
+  if (!fs.existsSync(absSpecPath)) {
+    throw new Error(`QA spec file not found: ${absSpecPath}`);
+  }
+  const spec: QaSpec = QaSpecSchema.parse(
+    YAML.parse(fs.readFileSync(absSpecPath, "utf8"))
+  );
   const mode: RunMode = normalizeRunMode(options?.mode ?? "replay_strict");
-  const suiteSlug = slugifySuiteName(spec.name);
+
+  const runId = generateRunId();
+  const runDir = path.resolve(cwd, ".qa-runs", runId);
+  const screenshotsDir = path.join(runDir, "screenshots");
+  const runPatchesDir = path.join(runDir, "patches");
+  fs.mkdirSync(screenshotsDir, { recursive: true });
+  fs.mkdirSync(runPatchesDir, { recursive: true });
+
+  const eventsPath = path.join(runDir, "events.ndjson");
+  const summaryPath = path.join(runDir, "summary.json");
+  const timelinePath = path.join(runDir, "timeline.json");
+  const stderrLogPath = path.join(runDir, "app-stderr.log");
   const cachePath = getCachePath(spec.name, cwd);
-  const existingCache = readLockCache(cachePath);
+  const cachePatchesDir = getCachePatchesDir(spec.name, cwd);
+  const suiteSlug = slugifySuiteName(spec.name);
 
-  const testProfileDir =
+  const emitEvent = (type: string, data: Record<string, unknown> = {}) => {
+    const line = JSON.stringify({ ts: new Date().toISOString(), type, ...data });
+    fs.appendFileSync(eventsPath, `${line}\n`, "utf8");
+  };
+
+  const writeScreenshotArtifact = async (
+    filename: string,
+    pngBuffer: Buffer,
+    annotations?: Parameters<typeof annotateScreenshot>[1]
+  ): Promise<string> => {
+    const outPath = path.join(screenshotsDir, filename);
+    const finalBuf =
+      annotations && annotations.length > 0
+        ? await annotateScreenshot(pngBuffer, annotations)
+        : pngBuffer;
+    fs.writeFileSync(outPath, finalBuf);
+    return path.posix.join("screenshots", filename);
+  };
+
+  const testProfileDir = path.resolve(
     options?.testProfile ??
-    spec.testProfile?.defaultDir ??
-    path.join(os.tmpdir(), `deskqa-profile-${suiteSlug}`);
-
+      spec.testProfile?.defaultDir ??
+      path.join(os.tmpdir(), `deskqa-profile-${suiteSlug}`)
+  );
   if (spec.testProfile?.cleanBeforeRun !== false) {
     fs.rmSync(testProfileDir, { recursive: true, force: true });
   }
   fs.mkdirSync(testProfileDir, { recursive: true });
 
-  const interpolatedArgs = [
-    ...spec.app.args.map((a) =>
-      a.replaceAll("${TEST_PROFILE_DIR}", testProfileDir)
-    ),
-    ...(options?.appArgs ?? []),
-  ];
-
-  const appCwd = spec.app.cwd ? path.resolve(cwd, spec.app.cwd) : cwd;
-  const firstEntryArg = interpolatedArgs.find((a) => !a.startsWith("-"));
-  const targetDir = firstEntryArg
-    ? path.resolve(appCwd, firstEntryArg)
-    : appCwd;
-
-  const runId = generateRunId();
-  const runDir = path.resolve(cwd, ".qa-runs", runId);
-  fs.mkdirSync(runDir, { recursive: true });
-
-  const eventsPath = path.join(runDir, "events.ndjson");
-  const summaryPath = path.join(runDir, "summary.json");
-  const stderrLogPath = path.join(runDir, "app-stderr.log");
-  const screenshotsDir = path.join(runDir, "screenshots");
-
-  const writeScreenshotArtifact = async (
-    filename: string,
-    pngBuffer: Buffer,
-    annotations: Array<{
-      box?: [number, number, number, number] | null;
-      label: string;
-      color?: string;
-    }>
-  ): Promise<void> => {
-    fs.mkdirSync(screenshotsDir, { recursive: true });
-    const annotated = await annotateScreenshot(pngBuffer, annotations);
-    fs.writeFileSync(path.join(screenshotsDir, filename), annotated);
-  };
-
-  const emitEvent = (type: string, data: Record<string, unknown> = {}): void => {
-    const line = JSON.stringify({
-      ts: new Date().toISOString(),
-      type,
-      ...data,
-    });
-    fs.appendFileSync(eventsPath, `${line}\n`, "utf8");
-  };
-
-  const writeAxSnapshotArtifact = (stepId: string, snap: DriverSnapshot): void => {
-    const outPath = path.join(runDir, `ax-snapshot-${stepId}.json`);
-    fs.writeFileSync(
-      outPath,
-      JSON.stringify(
-        {
-          step_id: stepId,
-          ax_hash: snap.ax_hash,
-          window_title: snap.window_title,
-          elements: snap.elements,
-        },
-        null,
-        2
-      ),
-      "utf8"
-    );
-  };
-
-  const adapter = new DriverAdapter(options?.driver);
-  let proc: ManagedProcess | undefined;
-  let vlmInstance: VlmClient | undefined = options?.vlmClient;
-  const getVlm = (): VlmClient => {
-    if (!vlmInstance) {
-      vlmInstance = new VlmClient();
-    }
-    return vlmInstance;
-  };
-
-  const stepResults: RunSummaryStep[] = [];
-  const tiersUsedSet = new Set<string>();
-  let llmCalls = 0;
-  let visualBug: VisualBugTriage | null = null;
-  let patchPath: string | null = null;
-  const patches: PatchEntry[] = [];
+  const existingCache = readLockCache(cachePath);
   const updatedCacheSteps: Record<string, CachedStep> = {
     ...(existingCache?.steps ?? {}),
   };
+
+  const stepResults: RunSummaryStep[] = [];
+  const timelineSteps: TimelineStep[] = [];
+  const tiersUsedSet = new Set<string>();
+  const patches: PatchEntry[] = [];
   const recordedTraces: Array<{
     step_id: string;
     instruction: string;
-    pruned_ax_tree: string;
     screenshot_relpath: string;
+    target_norm_box: NormalizedBox | null;
     grounding_action: GroundingAction;
   }> = [];
-  let assertions: RunSummaryAssertion[] = [];
-  let fatalError: Error | null = null;
 
-  emitEvent("run_started", { run_id: runId, suite: spec.name, mode });
+  let assertions: RunSummaryAssertion[] = [];
+  let visualBug: VisualBugTriage | null = null;
+  let patchRelPath: string | null = null;
+  let patchDoc: PatchFile | null = null;
+  let llmCalls = 0;
+  let vlmClientInstance: VlmClient | undefined = options?.vlmClient;
+  const getVlm = (): VlmClient => {
+    if (!vlmClientInstance) {
+      vlmClientInstance = new VlmClient();
+    }
+    return vlmClientInstance;
+  };
+  const getActiveVlmMetadata = (): { baseUrl: string | null; model: string | null } => {
+    if (llmCalls === 0 || !vlmClientInstance) {
+      return { baseUrl: null, model: null };
+    }
+    return vlmClientInstance.getEndpointMetadata();
+  };
+
+  let hadFatalError = false;
+  let proc: ManagedProcess | undefined;
+  const adapter = new DriverAdapter(options?.driver);
+
+  emitEvent("run_started", {
+    run_id: runId,
+    suite: spec.name,
+    mode,
+  });
 
   try {
     await adapter.checkPermissions();
 
+    const substitutedArgs = spec.app.args.map((arg) =>
+      arg.replaceAll("${TEST_PROFILE_DIR}", testProfileDir)
+    );
+    const launchArgs = [...substitutedArgs, ...(options?.appArgs ?? [])];
+    const appCwd = spec.app.cwd ? path.resolve(cwd, spec.app.cwd) : cwd;
+
     proc = launchManagedProcess({
       command: spec.app.command,
-      args: interpolatedArgs,
+      args: launchArgs,
       cwd: appCwd,
-      targetDir,
     });
     emitEvent("app_launched", { pid: proc.pid, binPath: proc.binPath });
 
@@ -592,264 +448,271 @@ export async function runSuite(
     emitEvent("window_discovered", {
       pid: proc.pid,
       window_id: win.windowId.toString(),
-      title: win.title,
+      title: win.title ?? null,
     });
 
-    let currentSnap = await adapter.waitUntilStableOrExpect({
+    let currentSnap: VisualSnapshot = await adapter.waitUntilVisuallyStable({
       pid: proc.pid,
       windowId: win.windowId,
-      expect: { axStableMs: 300 },
+      expect: { visualStableMs: 300 },
       timeoutMs: spec.app.readinessTimeoutMs,
-      requireNonEmptyElements: true,
     });
 
-    for (const step of spec.steps) {
+    for (let idx = 0; idx < spec.steps.length; idx += 1) {
+      const step = spec.steps[idx]!;
+      const stepStart = Date.now();
+      const prefix = `step-${String(idx + 1).padStart(2, "0")}-${slugifySuiteName(step.id)}`;
+      const beforeRel = await writeScreenshotArtifact(
+        `${prefix}-before.png`,
+        currentSnap.screenshot_buffer
+      );
+
       let stepTier = "none";
       let stepOk = false;
+      let matchScore: number | null = null;
+      let clickedNormX: number | null = null;
+      let clickedNormY: number | null = null;
+      let matchedBox: NormalizedBox | null = null;
+      let reasoning: string | null = null;
+      let afterRel: string | null = null;
+      let annotatedRel: string | null = null;
 
       try {
-        if (step.action === "wait") {
-          stepTier = "wait";
-          currentSnap = await adapter.waitUntilStableOrExpect({
+        if (!isStepPointerAction(step.action)) {
+          await executeVisualAction(
+            adapter,
+            proc.pid,
+            win.windowId,
+            step,
+            0.5,
+            0.5,
+            null,
+            currentSnap
+          );
+          stepTier = step.action === "wait" ? "wait" : "keyboard";
+          stepOk = true;
+          currentSnap = await adapter.waitUntilVisuallyStable({
             pid: proc.pid,
             windowId: win.windowId,
             expect: step.expect,
             timeoutMs: step.expect?.timeoutMs ?? spec.app.readinessTimeoutMs,
           });
-          stepOk = true;
-        } else if (
-          (step.action === "press_key" ||
-            step.action === "hotkey" ||
-            step.action === "scroll") &&
-          !step.target
-        ) {
-          stepTier = "direct_input";
-          if (step.action === "press_key") {
-            const res = await adapter.pressKey(
-              proc.pid,
-              win.windowId,
-              step.key ?? step.value ?? ""
-            );
-            if (res.isError) throw new Error(res.errorCode ?? res.text);
-          } else if (step.action === "hotkey") {
-            const res = await adapter.hotkey(proc.pid, win.windowId, step.keys ?? []);
-            if (res.isError) throw new Error(res.errorCode ?? res.text);
-          } else {
-            const bounds = currentSnap.raw_state.windowBounds;
-            const res = await adapter.scroll(
-              proc.pid,
-              win.windowId,
-              Math.round((bounds?.width ?? 400) / 2),
-              Math.round((bounds?.height ?? 300) / 2),
-              parseScrollDirection(step),
-              3n,
-              resolveDeliveryMode(step)
-            );
-            if (res.isError) throw new Error(res.errorCode ?? res.text);
-          }
-          stepOk = true;
+          afterRel = await writeScreenshotArtifact(
+            `${prefix}-after.png`,
+            currentSnap.screenshot_buffer
+          );
+          annotatedRel = afterRel;
         } else {
-          // Refresh lightweight AX snapshot (no screenshot) for deterministic replay
-          currentSnap = await adapter.getSnapshot(proc.pid, win.windowId, false);
           const cachedStep = existingCache?.steps[step.id];
+          const allowTier12 = mode !== "discover" && Boolean(cachedStep);
+          let resolved = false;
+          let previousPatchBuf: Buffer | undefined;
 
-          let executed = false;
+          if (allowTier12 && cachedStep) {
+            const absCachedPatch = path.resolve(cwd, cachedStep.anchor.patch_relpath);
+            if (fs.existsSync(absCachedPatch)) {
+              previousPatchBuf = fs.readFileSync(absCachedPatch);
 
-          // Tier 1: element_background (0 LLM calls) in replay modes
-          if (mode !== "discover" && cachedStep?.fingerprint) {
-            const match = matchFingerprint(
-              cachedStep.fingerprint,
-              currentSnap.elements
-            );
-            if (match.matched && match.element) {
-              stepTier =
-                step.delivery === "foreground"
-                  ? "foreground"
-                  : "element_background";
-              await executeElementAction(
-                adapter,
-                proc.pid,
-                win.windowId,
-                step,
-                match.element,
-                currentSnap.raw_state.windowBounds
+              // Tier 1: Local Anchor ZNCC (0 LLM calls)
+              const t1 = await matchPatchAtAnchor(
+                currentSnap.screenshot_buffer,
+                previousPatchBuf,
+                cachedStep.anchor,
+                {
+                  width: currentSnap.screenshot_width,
+                  height: currentSnap.screenshot_height,
+                }
               );
-              executed = true;
-              stepOk = true;
+              if (t1.matched) {
+                stepTier = "visual_anchor";
+                matchScore = t1.score;
+                clickedNormX = t1.norm_x;
+                clickedNormY = t1.norm_y;
+                matchedBox = t1.target_box;
+                reasoning = `Tier 1 anchor match (ZNCC ${t1.score})`;
+                resolved = true;
+              } else {
+                emitEvent("tier1_miss", {
+                  step_id: step.id,
+                  reason: t1.reason,
+                  score: t1.score,
+                });
+
+                // Tier 2: Window-wide coarse-to-fine ZNCC search (0 LLM calls)
+                const threshold =
+                  step.match_threshold ?? cachedStep.anchor.match_threshold ?? 0.88;
+                const t2 = await searchPatchInWindow(
+                  currentSnap.screenshot_buffer,
+                  previousPatchBuf,
+                  cachedStep.anchor.recorded_window_size,
+                  threshold
+                );
+                if (t2.matched) {
+                  stepTier = "visual_search";
+                  matchScore = t2.score;
+                  clickedNormX = t2.norm_x;
+                  clickedNormY = t2.norm_y;
+                  matchedBox = t2.target_box;
+                  reasoning = `Tier 2 window search match (ZNCC ${t2.score}, margin ${t2.margin})`;
+                  resolved = true;
+                } else {
+                  emitEvent("tier2_miss", {
+                    step_id: step.id,
+                    reason: t2.reason,
+                    score: t2.score,
+                    margin: t2.margin,
+                  });
+                }
+              }
             } else {
               emitEvent("tier1_miss", {
                 step_id: step.id,
-                reason: match.reason,
-                top_score: match.topScore,
-                margin: match.margin,
+                reason: "cached_patch_missing",
               });
             }
           }
 
-          // Tier 2: pixel_background / foreground (0 LLM calls) with false-pass guard
-          if (!executed && mode !== "discover") {
-            const hasCachedAxFingerprint = Boolean(cachedStep?.fingerprint);
-            const hasSemanticExpect = Boolean(
-              step.expect?.titleContains || step.expect?.elementPresent
+          if (resolved && clickedNormX !== null && clickedNormY !== null) {
+            annotatedRel = await writeScreenshotArtifact(
+              `${prefix}-annotated.png`,
+              currentSnap.screenshot_buffer,
+              [
+                {
+                  box: matchedBox,
+                  label: `${stepTier}: ${step.id} (${matchScore?.toFixed(2) ?? ""})`,
+                  color: "#047857",
+                },
+              ]
             );
-            const allowPixel =
-              Boolean(cachedStep?.pixelHint) &&
-              (!hasCachedAxFingerprint ||
-                (step.allowPixelFallback === true && hasSemanticExpect));
-
-            if (allowPixel && cachedStep?.pixelHint) {
-              stepTier =
-                step.delivery === "foreground"
-                  ? "foreground"
-                  : "pixel_background";
-              await executePixelFallbackAction(
-                adapter,
-                proc.pid,
-                win.windowId,
-                step,
-                cachedStep.pixelHint.norm_x,
-                cachedStep.pixelHint.norm_y
-              );
-              executed = true;
-              stepOk = true;
-            } else if (hasCachedAxFingerprint && cachedStep?.pixelHint) {
-              emitEvent("tier2_skipped", {
-                step_id: step.id,
-                reason: "cached_ax_fingerprint_missed_guard",
-              });
-            }
-          }
-
-          // Strict mode forbids Tier 3
-          if (!executed && mode === "replay_strict") {
-            writeAxSnapshotArtifact(step.id, currentSnap);
-            throw new Error(
-              `Step "${step.id}" failed Tier-1 replay in replay_strict mode (LLM calls forbidden).`
-            );
-          }
-
-          // Tier 3: VLM Grounding / Self-Heal
-          if (!executed) {
-            const snapWithShot = await adapter.getSnapshot(
+            await executeVisualAction(
+              adapter,
               proc.pid,
               win.windowId,
-              true
+              step,
+              clickedNormX,
+              clickedNormY,
+              matchedBox,
+              currentSnap
             );
-            currentSnap = snapWithShot;
-            if (!snapWithShot.screenshot_buffer) {
+            stepOk = true;
+          } else {
+            // Tier 3: Pure-Vision VLM Grounding
+            if (mode === "replay_strict") {
               throw new Error(
-                `Missing window screenshot for Tier-3 grounding on step "${step.id}".`
+                `Visual cache miss on step "${step.id}" in replay_strict mode (Tier 3 VLM forbidden).`
               );
             }
 
             const vlm = getVlm();
+            const instruction = buildStepInstruction(step);
             llmCalls += 1;
-            const instruction = buildStepInstruction(
-              step,
-              cachedStep?.fingerprint
-            );
-            const roleByAxIndex = Object.fromEntries(
-              snapWithShot.elements.map((e) => [e.ax_index, e.role])
-            );
-            let groundingOk = false;
             let grounding: GroundingAction;
             try {
-              grounding = await vlm.groundAction({
-                screenshotBuffer: snapWithShot.screenshot_buffer,
+              grounding = await vlm.groundVisualTarget({
+                screenshotBuffer: currentSnap.screenshot_buffer,
                 instruction,
-                prunedAxTree: snapWithShot.tree_text,
-                validAxIndices: snapWithShot.elements.map((e) => e.ax_index),
+                previousPatchBuffer: previousPatchBuf,
+                previousBox: cachedStep?.anchor.target_box ?? step.hint_box ?? null,
                 stepId: step.id,
-                ...(step.target?.role ? { expectedRole: step.target.role } : {}),
-                roleByAxIndex,
               });
-              groundingOk = true;
-            } finally {
               const meta = vlm.getEndpointMetadata();
               emitEvent("vlm_call", {
                 purpose: "grounding",
                 step_id: step.id,
-                ok: groundingOk,
+                ok: true,
                 vlm_base_url: meta.baseUrl,
                 vlm_model: meta.model,
               });
+            } catch (err) {
+              const meta = vlm.getEndpointMetadata();
+              emitEvent("vlm_call", {
+                purpose: "grounding",
+                step_id: step.id,
+                ok: false,
+                vlm_base_url: meta.baseUrl,
+                vlm_model: meta.model,
+              });
+              throw err;
             }
 
-            let groundedEl: PrunedAxElement | null = null;
-            if (grounding.strategy === "ax_index" && grounding.ax_index !== null) {
-              groundedEl =
-                snapWithShot.elements.find(
-                  (e) => e.ax_index === grounding.ax_index
-                ) ?? null;
-            } else if (
-              grounding.strategy === "pixel" &&
-              grounding.norm_x !== null &&
-              grounding.norm_y !== null
-            ) {
-              groundedEl = findElementAtNormalizedPixel(
-                snapWithShot.elements,
-                grounding.norm_x,
-                grounding.norm_y,
-                snapWithShot.raw_state.windowBounds
+            const croppedBox = normalizeBoxAroundPoint(
+              grounding.norm_x,
+              grounding.norm_y,
+              currentSnap.screenshot_width,
+              currentSnap.screenshot_height,
+              grounding.target_box
+            );
+
+            stepTier = "vlm_visual";
+            clickedNormX = grounding.norm_x;
+            clickedNormY = grounding.norm_y;
+            matchedBox = croppedBox;
+            reasoning = grounding.reasoning;
+
+            annotatedRel = await writeScreenshotArtifact(
+              `${prefix}-annotated.png`,
+              currentSnap.screenshot_buffer,
+              [
+                {
+                  box: croppedBox,
+                  label:
+                    mode === "discover"
+                      ? `DISCOVERED: ${step.id}`
+                      : `HEALED: ${step.id}`,
+                  color: mode === "discover" ? "#1d4d72" : "#b45309",
+                },
+              ]
+            );
+
+            // Crop reference patch BEFORE executing action so visual state is unmutated
+            const safeStepSlug = slugifySuiteName(step.id);
+            const runNewPatchAbs = path.join(runPatchesDir, `${safeStepSlug}-new.png`);
+            const runNewPatchRel = path.posix.join(
+              ".qa-runs",
+              runId,
+              "patches",
+              `${safeStepSlug}-new.png`
+            );
+            const cropRes = await cropVisualPatch(
+              currentSnap.screenshot_buffer,
+              {
+                normX: grounding.norm_x,
+                normY: grounding.norm_y,
+                box: croppedBox,
+              },
+              runNewPatchAbs
+            );
+
+            let runOldPatchRel: string | undefined;
+            if (previousPatchBuf) {
+              const runOldPatchAbs = path.join(runPatchesDir, `${safeStepSlug}-old.png`);
+              fs.writeFileSync(runOldPatchAbs, previousPatchBuf);
+              runOldPatchRel = path.posix.join(
+                ".qa-runs",
+                runId,
+                "patches",
+                `${safeStepSlug}-old.png`
               );
             }
 
-            if (groundedEl && groundedEl.element_token) {
-              await executeElementAction(
-                adapter,
-                proc.pid,
-                win.windowId,
-                step,
-                groundedEl,
-                snapWithShot.raw_state.windowBounds
-              );
-            } else if (
-              grounding.strategy === "pixel" &&
-              grounding.norm_x !== null &&
-              grounding.norm_y !== null
-            ) {
-              await executePixelFallbackAction(
-                adapter,
-                proc.pid,
-                win.windowId,
-                step,
-                grounding.norm_x,
-                grounding.norm_y
-              );
-            } else {
-              writeAxSnapshotArtifact(step.id, snapWithShot);
-              throw new Error(
-                `Tier-3 grounding returned unexecutable target for step "${step.id}".`
-              );
+            const cachePatchRel = getCachePatchRelPath(spec.name, step.id);
+            if (mode === "discover" || mode === "auto_apply") {
+              fs.mkdirSync(cachePatchesDir, { recursive: true });
+              fs.writeFileSync(path.resolve(cwd, cachePatchRel), cropRes.buffer);
             }
 
-            stepTier = "vlm_tier3";
-            stepOk = true;
-            writeAxSnapshotArtifact(step.id, snapWithShot);
-
-            if (mode === "replay_with_heal" || mode === "auto_apply") {
-              const healedBox =
-                elementToNormBox(groundedEl, snapWithShot.raw_state.windowBounds) ??
-                (grounding.norm_x !== null && grounding.norm_y !== null
-                  ? [
-                      Math.max(0, grounding.norm_x - 0.03),
-                      Math.max(0, grounding.norm_y - 0.03),
-                      Math.min(1, grounding.norm_x + 0.03),
-                      Math.min(1, grounding.norm_y + 0.03),
-                    ]
-                  : null);
-              await writeScreenshotArtifact(
-                `${step.id}-healed.png`,
-                snapWithShot.screenshot_buffer,
-                [
-                  {
-                    box: healedBox,
-                    label: `HEALED: ${step.id}`,
-                    color: "#b45309",
-                  },
-                ]
-              );
-            }
+            const newAnchor: VisualAnchor = {
+              norm_x: grounding.norm_x,
+              norm_y: grounding.norm_y,
+              target_box: cropRes.target_box,
+              patch_relpath: cachePatchRel,
+              recorded_window_size: {
+                width: currentSnap.screenshot_width,
+                height: currentSnap.screenshot_height,
+              },
+              match_threshold:
+                step.match_threshold ?? cachedStep?.anchor.match_threshold ?? 0.88,
+            };
 
             if (options?.recordTrace) {
               const traceScreenshotsDir = path.resolve(
@@ -859,96 +722,141 @@ export async function runSuite(
                 "screenshots"
               );
               fs.mkdirSync(traceScreenshotsDir, { recursive: true });
-              const tracePngPath = path.join(traceScreenshotsDir, `${step.id}.png`);
-              fs.writeFileSync(tracePngPath, snapWithShot.screenshot_buffer);
+              fs.writeFileSync(
+                path.join(traceScreenshotsDir, `${safeStepSlug}.png`),
+                currentSnap.screenshot_buffer
+              );
               recordedTraces.push({
                 step_id: step.id,
                 instruction,
-                pruned_ax_tree: snapWithShot.tree_text,
-                screenshot_relpath: `.qa-traces/${runId}/screenshots/${step.id}.png`,
+                screenshot_relpath: `.qa-traces/${runId}/screenshots/${safeStepSlug}.png`,
+                target_norm_box: cropRes.target_box,
                 grounding_action: grounding,
               });
             }
 
-            const newFingerprint = groundedEl
-              ? buildFingerprintFromElement(groundedEl)
-              : undefined;
-            const newPixelHint = groundedEl
-              ? buildPixelHintFromElement(
-                  groundedEl,
-                  snapWithShot.raw_state.windowBounds
-                )
-              : grounding.norm_x !== null && grounding.norm_y !== null
-                ? { norm_x: grounding.norm_x, norm_y: grounding.norm_y }
-                : undefined;
-
-            const cachedStrategy: CachedStep["strategy"] =
-              step.delivery === "foreground"
-                ? "foreground"
-                : groundedEl?.element_token
-                  ? "element_background"
-                  : "pixel_background";
+            await executeVisualAction(
+              adapter,
+              proc.pid,
+              win.windowId,
+              step,
+              grounding.norm_x,
+              grounding.norm_y,
+              cropRes.target_box,
+              currentSnap
+            );
+            stepOk = true;
 
             updatedCacheSteps[step.id] = {
-              strategy: cachedStrategy,
-              ...(newFingerprint ? { fingerprint: newFingerprint } : {}),
-              ...(newPixelHint ? { pixelHint: newPixelHint } : {}),
+              strategy: "visual_anchor",
+              ...(step.delivery ? { delivery: step.delivery } : {}),
+              anchor: newAnchor,
               updatedAt: new Date().toISOString(),
             };
 
             if (mode === "replay_with_heal") {
               patches.push({
                 step_id: step.id,
-                ...(cachedStep?.fingerprint
-                  ? { old_fingerprint: cachedStep.fingerprint }
-                  : {}),
-                ...(newFingerprint ? { new_fingerprint: newFingerprint } : {}),
-                ...(newPixelHint ? { new_pixel_hint: newPixelHint } : {}),
-                strategy: cachedStrategy,
+                ...(cachedStep?.anchor ? { old_anchor: cachedStep.anchor } : {}),
+                new_anchor: newAnchor,
+                ...(runOldPatchRel ? { old_patch_relpath: runOldPatchRel } : {}),
+                new_patch_relpath: runNewPatchRel,
+                strategy: "visual_anchor",
                 vlm_reasoning: grounding.reasoning,
               });
             }
           }
 
-          // Post-step deterministic wait
-          currentSnap = await adapter.waitUntilStableOrExpect({
+          // Post-step visual stability wait
+          const preActionBuf = currentSnap.screenshot_buffer;
+          currentSnap = await adapter.waitUntilVisuallyStable({
             pid: proc.pid,
             windowId: win.windowId,
             expect: {
               ...step.expect,
-              axStableMs: step.expect?.axStableMs ?? 0,
+              visualStableMs: step.expect?.visualStableMs ?? 300,
             },
             timeoutMs: step.expect?.timeoutMs ?? spec.app.readinessTimeoutMs,
           });
+          afterRel = await writeScreenshotArtifact(
+            `${prefix}-after.png`,
+            currentSnap.screenshot_buffer
+          );
+
+          if (step.expect?.requireVisualChange) {
+            const mad = await computeFrameMad(
+              preActionBuf,
+              currentSnap.screenshot_buffer
+            );
+            if (mad < 0.25) {
+              throw new Error(
+                `Expected visible change after step "${step.id}" (MAD=${mad.toFixed(3)} < 0.25).`
+              );
+            }
+          }
         }
 
         tiersUsedSet.add(stepTier);
         stepResults.push({ id: step.id, tier: stepTier, ok: stepOk });
+        timelineSteps.push({
+          step_id: step.id,
+          action: step.action,
+          ...(step.prompt ? { prompt: step.prompt } : {}),
+          tier: stepTier,
+          ok: stepOk,
+          duration_ms: Date.now() - stepStart,
+          match_score: matchScore,
+          clicked_norm_x: clickedNormX,
+          clicked_norm_y: clickedNormY,
+          target_box: matchedBox,
+          before_screenshot: beforeRel,
+          after_screenshot: afterRel,
+          annotated_screenshot: annotatedRel,
+          reasoning,
+        });
         emitEvent("step_completed", {
           step_id: step.id,
           tier: stepTier,
           ok: stepOk,
+          match_score: matchScore,
         });
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
+        const message = formatDriverError(err);
         if (stepTier === "none") {
           stepTier = "failed";
         }
         tiersUsedSet.add(stepTier);
         stepResults.push({ id: step.id, tier: stepTier, ok: false });
-        writeAxSnapshotArtifact(step.id, currentSnap);
         try {
-          const failSnap = await adapter.getSnapshot(proc.pid, win.windowId, true);
-          if (failSnap.screenshot_buffer) {
-            await writeScreenshotArtifact(
-              `${step.id}-failed.png`,
-              failSnap.screenshot_buffer,
-              [{ label: `FAILED: ${step.id}`, color: "#b91c1c" }]
-            );
-          }
+          const failSnap = await adapter.getSnapshot(proc.pid, win.windowId);
+          annotatedRel = await writeScreenshotArtifact(
+            `${prefix}-failed.png`,
+            failSnap.screenshot_buffer,
+            [{ label: `FAILED: ${step.id}`, color: "#b91c1c" }]
+          );
+          afterRel = await writeScreenshotArtifact(
+            `${prefix}-after.png`,
+            failSnap.screenshot_buffer
+          );
         } catch {
-          // ignore if window/process already exited
+          // ignore if window already exited
         }
+        timelineSteps.push({
+          step_id: step.id,
+          action: step.action,
+          ...(step.prompt ? { prompt: step.prompt } : {}),
+          tier: stepTier,
+          ok: false,
+          duration_ms: Date.now() - stepStart,
+          match_score: matchScore,
+          clicked_norm_x: clickedNormX,
+          clicked_norm_y: clickedNormY,
+          target_box: matchedBox,
+          before_screenshot: beforeRel,
+          after_screenshot: afterRel,
+          annotated_screenshot: annotatedRel,
+          reasoning: message,
+        });
         emitEvent("step_failed", {
           step_id: step.id,
           tier: stepTier,
@@ -958,7 +866,7 @@ export async function runSuite(
       }
     }
 
-    // Evaluate deterministic assertions BEFORE teardown!
+    // Evaluate deterministic assertions BEFORE teardown
     const detAssertions = evaluateDeterministicAssertions(spec.assertions, {
       isAlive: () => proc?.isAlive() ?? false,
       getStderrText: () => proc?.getStderrText() ?? "",
@@ -970,28 +878,24 @@ export async function runSuite(
     const failedDet = detAssertions.filter((a) => !a.ok);
     if (failedDet.length > 0 && proc.isAlive()) {
       try {
-        const detSnap = await adapter.getSnapshot(proc.pid, win.windowId, true);
-        if (detSnap.screenshot_buffer) {
-          await writeScreenshotArtifact(
-            "assertion-failed.png",
-            detSnap.screenshot_buffer,
-            [
-              {
-                label: `ASSERTION FAILED: ${failedDet.map((a) => a.id).join(", ")}`,
-                color: "#b91c1c",
-              },
-            ]
-          );
-        }
+        const detSnap = await adapter.getSnapshot(proc.pid, win.windowId);
+        await writeScreenshotArtifact(
+          "assertion-failed.png",
+          detSnap.screenshot_buffer,
+          [
+            {
+              label: `ASSERTION FAILED: ${failedDet.map((a) => a.id).join(", ")}`,
+              color: "#b91c1c",
+            },
+          ]
+        );
       } catch {
-        // ignore if screenshot capture fails
+        // ignore if screenshot fails
       }
     }
 
     // Evaluate visual_check assertions
-    const visualChecks = spec.assertions.filter(
-      (a) => a.type === "visual_check"
-    );
+    const visualChecks = spec.assertions.filter((a) => a.type === "visual_check");
     for (const vc of visualChecks) {
       if (mode === "replay_strict") {
         assertions.push({
@@ -1002,32 +906,32 @@ export async function runSuite(
         });
       } else {
         try {
-          const snapShot = await adapter.getSnapshot(
-            proc.pid,
-            win.windowId,
-            true
-          );
-          if (!snapShot.screenshot_buffer) {
-            throw new Error("Missing screenshot for visual_check");
-          }
+          const snapShot = await adapter.getSnapshot(proc.pid, win.windowId);
           const vlm = getVlm();
           llmCalls += 1;
-          let triageOk = false;
           try {
             visualBug = await vlm.triageVisualBug({
               screenshotBuffer: snapShot.screenshot_buffer,
               contextText: `Suite: ${spec.name}, window: ${snapShot.window_title ?? ""}`,
             });
-            triageOk = true;
-          } finally {
             const meta = vlm.getEndpointMetadata();
             emitEvent("vlm_call", {
               purpose: "visual_check",
               assertion_id: vc.id,
-              ok: triageOk,
+              ok: true,
               vlm_base_url: meta.baseUrl,
               vlm_model: meta.model,
             });
+          } catch (err) {
+            const meta = vlm.getEndpointMetadata();
+            emitEvent("vlm_call", {
+              purpose: "visual_check",
+              assertion_id: vc.id,
+              ok: false,
+              vlm_base_url: meta.baseUrl,
+              vlm_model: meta.model,
+            });
+            throw err;
           }
           if (visualBug.has_bug) {
             await writeScreenshotArtifact(
@@ -1060,66 +964,61 @@ export async function runSuite(
             id: vc.id,
             type: vc.type,
             ok: false,
-            detail: `visual_check error: ${(err as Error).message}`,
+            detail: `visual_check error: ${formatDriverError(err)}`,
           });
         }
       }
     }
-
-    fs.writeFileSync(stderrLogPath, proc.getStderrText(), "utf8");
   } catch (err) {
-    fatalError = err instanceof Error ? err : new Error(String(err));
-    emitEvent("run_error", { error: fatalError.message });
-    if (proc) {
-      fs.writeFileSync(stderrLogPath, proc.getStderrText(), "utf8");
-    }
+    hadFatalError = true;
+    const message = formatDriverError(err);
+    emitEvent("run_error", { error: message });
   } finally {
+    const stderrText = proc?.getStderrText() ?? "";
+    fs.writeFileSync(stderrLogPath, stderrText, "utf8");
     await proc?.terminate();
     await adapter.shutdown();
   }
 
   const allStepsOk =
     stepResults.length === spec.steps.length && stepResults.every((s) => s.ok);
-  const allDetOk = assertions
-    .filter((a) => a.type !== "visual_check")
-    .every((a) => a.ok);
   const allAssertionsOk = assertions.every((a) => a.ok);
+  const passed = !hadFatalError && allStepsOk && allAssertionsOk;
+  const status: RunSummary["status"] = hadFatalError
+    ? "error"
+    : passed
+      ? "passed"
+      : "failed";
+  const exitCode = status === "passed" ? 0 : 1;
 
   if (options?.recordTrace && recordedTraces.length > 0) {
     const traceDir = path.resolve(cwd, ".qa-traces", runId);
     fs.mkdirSync(traceDir, { recursive: true });
-    const verified = !fatalError && allStepsOk && allDetOk;
-    const bundle = TraceBundleSchema.parse({
-      version: 1,
+    const traceBundle = TraceBundleSchema.parse({
+      version: 2,
       run_id: runId,
       suite: spec.name,
       created_at: new Date().toISOString(),
-      steps: recordedTraces.map((t) => ({
-        ...t,
-        verified_by_assertions: verified,
+      steps: recordedTraces.map((rt) => ({
+        ...rt,
+        verified_by_assertions: passed,
       })),
     });
     fs.writeFileSync(
       path.join(traceDir, "trace.json"),
-      `${JSON.stringify(bundle, null, 2)}\n`,
+      `${JSON.stringify(traceBundle, null, 2)}\n`,
       "utf8"
     );
     emitEvent("trace_recorded", {
       run_id: runId,
-      steps: bundle.steps.length,
-      verified_by_assertions: verified,
+      steps: recordedTraces.length,
+      verified_by_assertions: passed,
     });
   }
 
-  if (
-    !fatalError &&
-    (mode === "discover" || mode === "auto_apply") &&
-    allStepsOk &&
-    allDetOk &&
-    Object.keys(updatedCacheSteps).length > 0
-  ) {
+  if (passed && (mode === "discover" || mode === "auto_apply")) {
     const nextCache: LockCache = {
-      version: 1,
+      version: 2,
       suite: spec.name,
       updatedAt: new Date().toISOString(),
       steps: updatedCacheSteps,
@@ -1129,36 +1028,33 @@ export async function runSuite(
   }
 
   if (mode === "replay_with_heal" && patches.length > 0) {
-    const patchFilePath = path.join(runDir, `${suiteSlug}.patch.json`);
-    const patchDoc = PatchFileSchema.parse({
-      version: 1,
+    const patchFileName = `${suiteSlug}.patch.json`;
+    const absPatchPath = path.join(runDir, patchFileName);
+    patchRelPath = path.posix.join(".qa-runs", runId, patchFileName);
+    patchDoc = PatchFileSchema.parse({
+      version: 2,
       run_id: runId,
       suite: spec.name,
-      cache_path: path.relative(cwd, cachePath),
+      cache_path: path.relative(cwd, cachePath) || cachePath,
       status: "pending",
       patches,
     });
-    fs.writeFileSync(
-      patchFilePath,
-      `${JSON.stringify(patchDoc, null, 2)}\n`,
-      "utf8"
-    );
-    patchPath = path.relative(cwd, patchFilePath);
-    emitEvent("patch_written", { patch_path: patchPath });
+    fs.writeFileSync(absPatchPath, `${JSON.stringify(patchDoc, null, 2)}\n`, "utf8");
+    emitEvent("patch_written", { patch_path: patchRelPath });
   }
 
-  const status: RunSummary["status"] = fatalError
-    ? "error"
-    : allStepsOk && allAssertionsOk
-      ? "passed"
-      : "failed";
-  const exitCode = status === "passed" ? 0 : 1;
-  const vlmMetadata =
-    llmCalls > 0
-      ? (vlmInstance?.getEndpointMetadata() ?? { baseUrl: null, model: null })
-      : { baseUrl: null, model: null };
+  const timeline: RunTimeline = RunTimelineSchema.parse({
+    version: 2,
+    run_id: runId,
+    suite: spec.name,
+    mode,
+    steps: timelineSteps,
+  });
+  fs.writeFileSync(timelinePath, `${JSON.stringify(timeline, null, 2)}\n`, "utf8");
 
-  const rawSummary: RunSummary = {
+  const reportRelPath = path.posix.join(".qa-runs", runId, "report.html");
+  const vlmMeta = getActiveVlmMetadata();
+  const compactSummary = fitCompactSummary({
     run_id: runId,
     suite: spec.name,
     mode,
@@ -1166,27 +1062,43 @@ export async function runSuite(
     exit_code: exitCode,
     duration_ms: Date.now() - startedAt,
     llm_calls: llmCalls,
-    vlm_base_url: vlmMetadata.baseUrl,
-    vlm_model: vlmMetadata.model,
+    vlm_base_url: vlmMeta.baseUrl,
+    vlm_model: vlmMeta.model,
     tiers_used: Array.from(tiersUsedSet),
     steps: stepResults,
     assertions,
     visual_bug: visualBug,
-    patch_path: patchPath,
-  };
+    patch_path: patchRelPath,
+    report_path: reportRelPath,
+  });
 
-  const summary = RunSummarySchema.parse(fitCompactSummary(rawSummary));
-  fs.writeFileSync(summaryPath, `${JSON.stringify(summary, null, 2)}\n`, "utf8");
+  const stderrTail = fs.existsSync(stderrLogPath)
+    ? fs.readFileSync(stderrLogPath, "utf8").slice(-4096)
+    : "";
+  writeHtmlReport(runDir, {
+    summary: compactSummary,
+    timeline,
+    patch: patchDoc,
+    stderrTail,
+    runDir,
+  });
+  emitEvent("report_written", { report_path: reportRelPath });
+
+  fs.writeFileSync(
+    summaryPath,
+    `${JSON.stringify(compactSummary, null, 2)}\n`,
+    "utf8"
+  );
   emitEvent("run_finished", {
-    status: summary.status,
-    exit_code: summary.exit_code,
-    llm_calls: llmCalls,
-    vlm_base_url: summary.vlm_base_url,
-    vlm_model: summary.vlm_model,
+    status: compactSummary.status,
+    exit_code: compactSummary.exit_code,
+    llm_calls: compactSummary.llm_calls,
+    vlm_base_url: compactSummary.vlm_base_url,
+    vlm_model: compactSummary.vlm_model,
   });
 
   return {
-    summary,
+    summary: compactSummary,
     runDir,
     summaryPath,
     cachePath,

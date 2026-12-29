@@ -6,14 +6,12 @@ import { slugifySuiteName } from "../cache/lock-cache.js";
 import {
   PatchFileSchema,
   RunSummarySchema,
+  RunTimelineSchema,
   type PatchFile,
   type RunSummary,
+  type RunTimeline,
 } from "../schema/cache.js";
-import {
-  QaSpecSchema,
-  type QaSpec,
-  type QaStep,
-} from "../schema/qa-spec.js";
+import { QaSpecSchema, type QaSpec } from "../schema/qa-spec.js";
 import { assertSafeRunId } from "./approve.js";
 import { inspectTarget } from "./inspect.js";
 
@@ -22,7 +20,8 @@ export interface InspectFailureResult {
   run_dir: string;
   summary: RunSummary;
   stderr_tail: string;
-  ax_snapshots: Array<{ file: string; data: unknown }>;
+  report_path: string | null;
+  timeline: RunTimeline | null;
   patch: PatchFile | null;
   screenshots: string[];
 }
@@ -32,6 +31,7 @@ export interface AuthorTestOptions {
   name?: string;
   outputPath?: string;
   testProfileDir?: string;
+  prompts?: string[];
   cwd?: string;
   driver?: CuaDriverLike;
 }
@@ -84,6 +84,9 @@ export async function inspectFailure(
           if (obj["vlm_model"] === undefined) {
             obj["vlm_model"] = null;
           }
+          if (obj["report_path"] === undefined) {
+            obj["report_path"] = null;
+          }
           return obj;
         })()
       : rawSummary;
@@ -91,20 +94,29 @@ export async function inspectFailure(
   const summary = RunSummarySchema.parse(normalizedSummary);
   const stderrTail = readTail(path.join(runDir, "app-stderr.log"), 4096);
 
-  const dirEntries = fs.readdirSync(runDir).sort();
-  const axSnapshots = dirEntries
-    .filter((f) => f.startsWith("ax-snapshot-") && f.endsWith(".json"))
-    .map((f) => ({
-      file: f,
-      data: JSON.parse(fs.readFileSync(path.join(runDir, f), "utf8")) as unknown,
-    }));
+  const timelinePath = path.join(runDir, "timeline.json");
+  let timeline: RunTimeline | null = null;
+  if (fs.existsSync(timelinePath)) {
+    try {
+      timeline = RunTimelineSchema.parse(
+        JSON.parse(fs.readFileSync(timelinePath, "utf8"))
+      );
+    } catch {
+      timeline = null;
+    }
+  }
 
+  const dirEntries = fs.readdirSync(runDir).sort();
   const patchName = dirEntries.find((f) => f.endsWith(".patch.json"));
-  const patch = patchName
-    ? PatchFileSchema.parse(
-        JSON.parse(fs.readFileSync(path.join(runDir, patchName), "utf8"))
-      )
-    : null;
+  let patch: PatchFile | null = null;
+  if (patchName) {
+    const rawPatch = JSON.parse(
+      fs.readFileSync(path.join(runDir, patchName), "utf8")
+    ) as Record<string, unknown>;
+    if (rawPatch["version"] === 2) {
+      patch = PatchFileSchema.parse(rawPatch);
+    }
+  }
 
   const screenshotsDir = path.join(runDir, "screenshots");
   const screenshots = fs.existsSync(screenshotsDir)
@@ -115,22 +127,23 @@ export async function inspectFailure(
         .map((f) => path.join(screenshotsDir, f))
     : [];
 
+  const reportCandidate = path.join(runDir, "report.html");
+  const reportPath = fs.existsSync(reportCandidate)
+    ? reportCandidate
+    : summary.report_path
+      ? path.resolve(baseDir, summary.report_path)
+      : null;
+
   return {
     run_id: runId,
     run_dir: runDir,
     summary,
     stderr_tail: stderrTail,
-    ax_snapshots: axSnapshots,
+    report_path: reportPath,
+    timeline,
     patch,
     screenshots,
   };
-}
-
-function buildStepId(role: string, title: string | null, index: number): string {
-  const base = title
-    ? slugifySuiteName(title)
-    : slugifySuiteName(role.replace(/^AX/i, ""));
-  return `step-${index + 1}-${base}`.slice(0, 48);
 }
 
 export async function authorTest(
@@ -150,42 +163,22 @@ export async function authorTest(
   const defaultProfileDir =
     options.testProfileDir ?? `/tmp/${suiteName}-profile`;
 
-  const interactiveElements = inspection.elements.filter((el) => {
-    const isTextInput = el.role === "AXTextArea" || el.role === "AXTextField";
-    const isButtonLike =
-      el.role === "AXButton" ||
-      el.role === "AXCheckBox" ||
-      el.role === "AXRadioButton" ||
-      el.role === "AXMenuItem" ||
-      el.role === "AXPopUpButton" ||
-      el.role === "AXLink";
-    return (isTextInput || isButtonLike) && el.enabled !== false;
-  });
-
-  const steps: QaStep[] = interactiveElements.slice(0, 8).map((el, idx) => {
-    const isTextInput = el.role === "AXTextArea" || el.role === "AXTextField";
-    return {
-      id: buildStepId(el.role, el.label, idx),
-      action: isTextInput ? "type" : "click",
-      target: {
-        role: el.role,
-        ...(el.label ? { title: el.label } : {}),
-        ...(el.automation_id ? { identifier: el.automation_id } : {}),
-        ancestor_roles: el.ancestor_roles.slice(-2),
-        sibling_index_hint: el.sibling_index,
-        description: `${isTextInput ? "Enter text in" : "Click"} ${el.label ?? el.role}`,
-      },
-      ...(isTextInput ? { value: "Sample Input" } : { expect: { axStableMs: 300 } }),
-    };
-  });
-
-  if (steps.length === 0) {
-    steps.push({
-      id: "wait-initial",
-      action: "wait",
-      expect: { axStableMs: 300 },
-    });
-  }
+  const steps =
+    options.prompts && options.prompts.length > 0
+      ? options.prompts.map((prompt, idx) => ({
+          id: `step-${idx + 1}-${slugifySuiteName(prompt).slice(0, 28)}`,
+          action: "click" as const,
+          prompt,
+          expect: { visualStableMs: 300 },
+        }))
+      : [
+          {
+            id: "wait-initial",
+            action: "wait" as const,
+            prompt: "Wait for initial application screen to stabilize visually",
+            expect: { visualStableMs: 300 },
+          },
+        ];
 
   const absTarget = path.resolve(baseDir, options.appPath);
   const isElectronApp =
@@ -193,7 +186,7 @@ export async function authorTest(
     (fs.statSync(absTarget).isDirectory() || absTarget.endsWith(".js"));
 
   const spec = QaSpecSchema.parse({
-    version: 1,
+    version: 2,
     name: suiteName,
     app: {
       command: isElectronApp ? "electron" : options.appPath,

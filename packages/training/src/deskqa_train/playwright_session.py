@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from typing import Any, Literal, Optional, Protocol, runtime_checkable
 
@@ -23,129 +22,7 @@ from playwright.async_api import Browser, BrowserContext, Page, Playwright, asyn
 __all__ = [
     "BrowserDesktopSession",
     "PlaywrightDesktopSession",
-    "PrunedDomElement",
 ]
-
-
-@dataclass(frozen=True)
-class PrunedDomElement:
-    ax_index: int
-    role: str
-    label: str | None
-    automation_id: str | None
-    value: str | None
-    enabled: bool
-    ancestor_roles: list[str]
-    frame: dict[str, int]
-    selector: str
-    is_heal_target: bool
-
-
-_AX_WALKER_JS = r"""
-() => {
-  const results = [];
-  const root = document.body;
-  if (!root) return results;
-
-  function mapRole(el) {
-    const tag = el.tagName.toLowerCase();
-    const ariaRole = (el.getAttribute('role') || '').toLowerCase();
-    if (ariaRole === 'list') return 'AXList';
-    if (ariaRole === 'tablist') return 'AXTabGroup';
-    if (ariaRole === 'tab') return 'AXTab';
-    if (ariaRole === 'dialog' || ariaRole === 'alertdialog') return 'AXSheet';
-    if (ariaRole === 'status') return 'AXGroup';
-    if (tag === 'button') return 'AXButton';
-    if (tag === 'textarea') return 'AXTextArea';
-    if (tag === 'input') {
-      const t = (el.getAttribute('type') || 'text').toLowerCase();
-      if (t === 'checkbox') return 'AXCheckBox';
-      if (t === 'radio') return 'AXRadioButton';
-      return 'AXTextField';
-    }
-    if (tag === 'a') return 'AXLink';
-    if (tag === 'h1' || tag === 'h2' || tag === 'h3') return 'AXHeading';
-    if (tag === 'ul' || tag === 'ol') return 'AXList';
-    if (tag === 'div' || tag === 'span' || tag === 'p' || tag === 'label') {
-      if (el.classList.contains('brand') || el.classList.contains('section-label') || el.classList.contains('status-pill')) {
-        return 'AXStaticText';
-      }
-      return null;
-    }
-    return null;
-  }
-
-  function getAncestors(el) {
-    const roles = ['AXWindow', 'AXWebArea'];
-    const chain = [];
-    let cur = el.parentElement;
-    while (cur && cur !== document.body) {
-      const aria = (cur.getAttribute('role') || '').toLowerCase();
-      const tag = cur.tagName.toLowerCase();
-      if (aria === 'list' || tag === 'ul' || tag === 'ol') chain.push('AXList');
-      else if (aria === 'tablist') chain.push('AXTabGroup');
-      else if (aria === 'dialog' || aria === 'alertdialog') chain.push('AXSheet');
-      else if (tag === 'h1' || tag === 'h2' || tag === 'h3') chain.push('AXHeading');
-      cur = cur.parentElement;
-    }
-    chain.reverse();
-    return roles.concat(chain);
-  }
-
-  function buildSelector(el, idx) {
-    if (el.getAttribute('data-heal-target') === 'true') {
-      return '[data-heal-target="true"]';
-    }
-    if (el.id) {
-      return '#' + CSS.escape(el.id);
-    }
-    el.setAttribute('data-deskqa-idx', String(idx));
-    return `[data-deskqa-idx="${idx}"]`;
-  }
-
-  const all = root.querySelectorAll('*');
-  for (const el of all) {
-    const style = window.getComputedStyle(el);
-    if (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0') {
-      continue;
-    }
-    const role = mapRole(el);
-    if (!role) continue;
-    const rect = el.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) continue;
-
-    const ariaLabel = el.getAttribute('aria-label');
-    const text = (el.innerText || el.textContent || '').trim();
-    const label = (ariaLabel && ariaLabel.trim()) || (role !== 'AXList' && role !== 'AXTabGroup' ? text : null) || null;
-    const automationId = el.id || null;
-    let value = null;
-    if (role === 'AXStaticText' && label) value = label;
-    else if (role === 'AXTextArea' || role === 'AXTextField') value = el.value || null;
-    else if (role === 'AXCheckBox') value = el.checked ? '1' : '0';
-
-    const enabled = !el.disabled && el.getAttribute('aria-disabled') !== 'true';
-    const axIndex = results.length;
-    results.push({
-      ax_index: axIndex,
-      role,
-      label,
-      automation_id: automationId,
-      value,
-      enabled,
-      ancestor_roles: getAncestors(el),
-      frame: {
-        x: Math.round(rect.left),
-        y: Math.round(rect.top),
-        w: Math.round(rect.width),
-        h: Math.round(rect.height),
-      },
-      selector: buildSelector(el, axIndex),
-      is_heal_target: el.getAttribute('data-heal-target') === 'true',
-    });
-  }
-  return results;
-}
-"""
 
 
 @runtime_checkable
@@ -211,9 +88,9 @@ class BrowserDesktopSession(Protocol):
 
     async def close(self) -> None: ...
 
-    async def extract_pruned_ax_tree(
+    async def extract_heal_target_box(
         self, pid: int | str | None = None
-    ) -> tuple[str, list[PrunedDomElement], int | None]: ...
+    ) -> tuple[float, float, float, float] | None: ...
 
     async def extract_bug_evidence_box(
         self, pid: int | str | None = None
@@ -428,51 +305,8 @@ class PlaywrightDesktopSession:
                 await self._playwright.stop()
                 self._playwright = None
 
-    async def extract_pruned_ax_tree(
-        self, pid: int | str | None = None
-    ) -> tuple[str, list[PrunedDomElement], int | None]:
-        page = self._resolve_page(pid)
-        raw_list = await page.evaluate(_AX_WALKER_JS)
-        elements: list[PrunedDomElement] = []
-        lines: list[str] = []
-        target_ax_index: int | None = None
-
-        for item in raw_list:
-            el = PrunedDomElement(
-                ax_index=int(item["ax_index"]),
-                role=str(item["role"]),
-                label=item["label"],
-                automation_id=item["automation_id"],
-                value=item["value"],
-                enabled=bool(item["enabled"]),
-                ancestor_roles=list(item["ancestor_roles"]),
-                frame=dict(item["frame"]),
-                selector=str(item["selector"]),
-                is_heal_target=bool(item["is_heal_target"]),
-            )
-            elements.append(el)
-            if el.is_heal_target and target_ax_index is None:
-                target_ax_index = el.ax_index
-
-            parts = [f"[{el.ax_index}]", el.role]
-            if el.label:
-                parts.append(json.dumps(el.label))
-            if el.automation_id:
-                parts.append(f"id={el.automation_id}")
-            if el.value:
-                parts.append(f"val={json.dumps(el.value)}")
-            if not el.enabled:
-                parts.append("disabled")
-            if el.ancestor_roles:
-                parts.append(f"in={'>'.join(el.ancestor_roles[-2:])}")
-            f = el.frame
-            parts.append(f"frame=({f['x']},{f['y']},{f['w']},{f['h']})")
-            lines.append(" ".join(parts))
-
-        return "\n".join(lines), elements, target_ax_index
-
-    async def extract_bug_evidence_box(
-        self, pid: int | str | None = None
+    async def _extract_normalized_rect(
+        self, selector: str, pid: int | str | None = None
     ) -> tuple[float, float, float, float] | None:
         page = self._resolve_page(pid)
         viewport = page.viewport_size
@@ -481,12 +315,13 @@ class PlaywrightDesktopSession:
         w = float(viewport["width"])
         h = float(viewport["height"])
         rect = await page.evaluate(
-            """() => {
-              const el = document.querySelector('[data-bug-target="true"]');
+            """(sel) => {
+              const el = document.querySelector(sel);
               if (!el) return null;
               const r = el.getBoundingClientRect();
               return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-            }"""
+            }""",
+            selector,
         )
         if not rect:
             return None
@@ -497,3 +332,13 @@ class PlaywrightDesktopSession:
         if x1 >= x2 or y1 >= y2:
             return None
         return (x1, y1, x2, y2)
+
+    async def extract_heal_target_box(
+        self, pid: int | str | None = None
+    ) -> tuple[float, float, float, float] | None:
+        return await self._extract_normalized_rect('[data-heal-target="true"]', pid)
+
+    async def extract_bug_evidence_box(
+        self, pid: int | str | None = None
+    ) -> tuple[float, float, float, float] | None:
+        return await self._extract_normalized_rect('[data-bug-target="true"]', pid)

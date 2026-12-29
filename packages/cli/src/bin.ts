@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command, InvalidArgumentError, Option } from "commander";
@@ -14,6 +14,11 @@ import {
   type RunSummary,
 } from "@deskqa/core";
 import { startMcpServer } from "@deskqa/mcp";
+import {
+  startRecordSession,
+  type RecordSessionOptions,
+  type RunningRecordSession,
+} from "./recorder/record-server.js";
 
 export type VmProvider = "local" | "lume";
 
@@ -83,6 +88,10 @@ export type ExportTracesFn = (
   options: ExportTracesOptions,
 ) => Promise<ExportTracesResult>;
 
+export type StartRecordSessionFn = (
+  options: RecordSessionOptions,
+) => Promise<RunningRecordSession>;
+
 export interface CliDependencies {
   startMcpServer?: () => Promise<unknown>;
   runUvModule?: (options: UvRunnerOptions) => Promise<number>;
@@ -90,6 +99,8 @@ export interface CliDependencies {
   runSuite?: RunSuiteFn;
   approveHeal?: ApproveHealFn;
   exportTraces?: ExportTracesFn;
+  startRecordSession?: StartRecordSessionFn;
+  openReport?: (reportPath: string) => void;
   stdout?: (line: string) => void;
   stderr?: (line: string) => void;
   exit?: (code: number) => void;
@@ -261,6 +272,14 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
   const executeSuite = deps.runSuite ?? runSuite;
   const runApproveHeal = deps.approveHeal ?? approveHeal;
   const runExportTraces = deps.exportTraces ?? exportTraces;
+  const runRecord = deps.startRecordSession ?? startRecordSession;
+  const openReportFile =
+    deps.openReport ??
+    ((reportPath: string) => {
+      const cmd = process.platform === "darwin" ? "open" : "xdg-open";
+      const child = spawn(cmd, [reportPath], { stdio: "ignore", detached: true });
+      child.unref();
+    });
   const writeOut =
     deps.stdout ?? ((line: string) => process.stdout.write(`${line}\n`));
   const writeErr =
@@ -274,8 +293,97 @@ export function createCliProgram(deps: CliDependencies = {}): Command {
   const program = new Command();
   program
     .name("deskqa")
-    .description("Mac desktop GUI QA agent CLI and MCP server")
-    .version("0.1.0");
+    .description("Purely visual, AX-free desktop QA runner CLI and MCP server")
+    .version("0.2.0");
+
+  program
+    .command("record")
+    .description("Launch a zero-build visual HTML canvas to record a .qa.yaml v2 suite")
+    .argument("<target>", "Application bundle/directory or binary path")
+    .option("--name <suite>", "Suite name for output YAML and patch cache")
+    .option("--out <yaml>", "Output .qa.yaml path")
+    .option("--test-profile <dir>", "Isolated app test-profile directory")
+    .option("--app-args <args...>", "Arguments forwarded to the launched app")
+    .option(
+      "--app-arg <arg>",
+      "Repeatable single argument forwarded to the launched app",
+      collectRepeatableArg,
+      [],
+    )
+    .option("--port <port>", "Local HTTP port for the recorder canvas", parsePort)
+    .option("--no-open", "Do not automatically open the browser")
+    .action(
+      async (
+        target: string,
+        opts: {
+          name?: string;
+          out?: string;
+          testProfile?: string;
+          appArgs?: string[];
+          appArg?: string[];
+          port?: string;
+          open: boolean;
+        },
+      ) => {
+        try {
+          const session = await runRecord({
+            target,
+            name: opts.name,
+            outPath: opts.out,
+            testProfile: opts.testProfile,
+            appArgs: mergeAppArgs(opts),
+            port: opts.port ? Number(opts.port) : 4173,
+            openBrowser: opts.open,
+            cwd: process.cwd(),
+          });
+          writeOut(`DeskQA visual recorder running at ${session.url}`);
+          await session.waitUntilClosed;
+          setExitCode(0);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          writeErr(`[deskqa record] Error: ${message}`);
+          setExitCode(1);
+        }
+      },
+    );
+
+  program
+    .command("open")
+    .description("Open a run's self-contained report.html in the default browser")
+    .argument("[runId]", "Run ID under .qa-runs/ (defaults to latest run)")
+    .action((runId?: string) => {
+      try {
+        const runsDir = path.resolve(process.cwd(), ".qa-runs");
+        let targetRunId = runId;
+        if (!targetRunId) {
+          if (!existsSync(runsDir)) {
+            throw new Error("No .qa-runs/ directory found.");
+          }
+          const dirs = readdirSync(runsDir)
+            .filter((name) => {
+              const p = path.join(runsDir, name);
+              return statSync(p).isDirectory() && existsSync(path.join(p, "report.html"));
+            })
+            .sort()
+            .reverse();
+          targetRunId = dirs[0];
+          if (!targetRunId) {
+            throw new Error("No run report.html found under .qa-runs/.");
+          }
+        }
+        const reportPath = path.join(runsDir, targetRunId, "report.html");
+        if (!existsSync(reportPath)) {
+          throw new Error(`Report not found: ${reportPath}`);
+        }
+        openReportFile(reportPath);
+        writeOut(reportPath);
+        setExitCode(0);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        writeErr(`[deskqa open] Error: ${message}`);
+        setExitCode(1);
+      }
+    });
 
   program
     .command("inspect")

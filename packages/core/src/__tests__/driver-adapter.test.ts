@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   ActionEffect,
   ActionRoute,
+  ClickButton,
   ClickPosition_Tags,
   InputDeliveryMode,
   type ActionResult,
@@ -14,25 +15,39 @@ import {
 import sharp from "sharp";
 import { DriverAdapter } from "../driver/adapter.js";
 
-function makeWindowState(overrides?: Partial<WindowStateOutput>): WindowStateOutput {
+async function solidPng(
+  width: number,
+  height: number,
+  r: number,
+  g: number,
+  b: number
+): Promise<Buffer> {
+  return sharp({
+    create: {
+      width,
+      height,
+      channels: 4,
+      background: { r, g, b, alpha: 1 },
+    },
+  })
+    .png()
+    .toBuffer();
+}
+
+function makeWindowState(
+  pngBuf: Buffer,
+  overrides?: Partial<WindowStateOutput>
+): WindowStateOutput {
   return {
     pid: 1234,
     windowId: 99n,
     snapshotId: "snap-1",
     appName: "SampleApp",
     windowTitle: "Main Window",
-    images: [],
-    elements: [
-      {
-        elementIndex: 0n,
-        role: "AXButton",
-        depth: 1,
-        elementToken: "s1:0",
-        automationId: "submit-btn",
-        label: "Submit",
-        enabled: true,
-      },
-    ],
+    images: [{ mimeType: "image/png", dataBase64: pngBuf.toString("base64") }],
+    screenshotWidth: 800,
+    screenshotHeight: 600,
+    elements: [],
     ...overrides,
   };
 }
@@ -52,7 +67,7 @@ function makeMockDriver(overrides: Partial<CuaDriverLike>): CuaDriverLike {
     getDesktopState: vi.fn(),
     getScreenSize: vi.fn(),
     getSession: vi.fn(),
-    getWindowState: vi.fn(async () => makeWindowState()),
+    getWindowState: vi.fn(),
     hotkey: vi.fn(),
     invokeMenu: vi.fn(),
     isAvailable: vi.fn(() => true),
@@ -80,8 +95,8 @@ function makeMockDriver(overrides: Partial<CuaDriverLike>): CuaDriverLike {
   } as unknown as CuaDriverLike;
 }
 
-describe("DriverAdapter", () => {
-  it("fails closed with actionable remediation when macOS permissions are missing", async () => {
+describe("DriverAdapter (v2 pure vision)", () => {
+  it("fails closed with host-permission remediation when macOS permissions are missing", async () => {
     const driver = makeMockDriver({
       callTool: vi.fn(async () => ({
         text: "",
@@ -102,156 +117,27 @@ describe("DriverAdapter", () => {
     );
   });
 
-  it("retries clickElement once on stale_element_token ActionResult", async () => {
-    const clickMock = vi
-      .fn<(input: ClickInput) => Promise<ActionResult>>()
-      .mockResolvedValueOnce({
-        effect: ActionEffect.Refused,
-        route: ActionRoute.Accessibility,
-        error: { code: "stale_element_token", hint: "Re-snapshot required" },
-      })
-      .mockResolvedValueOnce({
-        effect: ActionEffect.Confirmed,
-        route: ActionRoute.Accessibility,
-      });
-
-    const getWindowStateMock = vi.fn(async (_input: GetWindowStateInput) =>
-      makeWindowState({
-        snapshotId: "snap-2",
-        elements: [
-          {
-            elementIndex: 0n,
-            role: "AXButton",
-            depth: 1,
-            elementToken: "s2:0",
-            automationId: "submit-btn",
-            label: "Submit",
-          },
-        ],
-      })
-    );
-
-    const adapter = new DriverAdapter(
-      makeMockDriver({
-        click: clickMock,
-        getWindowState: getWindowStateMock,
-      })
-    );
-
-    const result = await adapter.clickElement(1234, 99n, "s1:0", {
-      previousElement: {
-        ax_index: 0,
-        element_index: 0,
-        element_token: "s1:0",
-        role: "AXButton",
-        label: "Submit",
-        value: null,
-        automation_id: "submit-btn",
-        enabled: true,
-        selected: null,
-        in_web_content: null,
-        actions: [],
-        ancestor_roles: [],
-        sibling_index: 0,
-        frame: null,
-      },
+  it("always requests includeAccessibilityTree=false and includeScreenshot=true", async () => {
+    const pngBuf = await solidPng(800, 600, 240, 240, 240);
+    const getWindowStateMock = vi.fn(async (input: GetWindowStateInput) => {
+      expect(input.includeAccessibilityTree).toBe(false);
+      expect(input.includeScreenshot).toBe(true);
+      return makeWindowState(pngBuf, { snapshotId: "vis-1" });
     });
 
-    expect(result.effect).toBe(ActionEffect.Confirmed);
-    expect(clickMock).toHaveBeenCalledTimes(2);
+    const adapter = new DriverAdapter(
+      makeMockDriver({ getWindowState: getWindowStateMock })
+    );
+    const snap = await adapter.getSnapshot(1234, 99n);
+    expect(snap.snapshot_id).toBe("vis-1");
+    expect(snap.screenshot_width).toBe(800);
+    expect(snap.screenshot_height).toBe(600);
+    expect(snap.frame_hash.length).toBeGreaterThan(0);
     expect(getWindowStateMock).toHaveBeenCalledTimes(1);
-    const secondCallPos = clickMock.mock.calls[1]![0].position;
-    expect(secondCallPos.tag).toBe(ClickPosition_Tags.Element);
-    if (secondCallPos.tag === ClickPosition_Tags.Element) {
-      expect(secondCallPos.inner.elementToken).toBe("s2:0");
-    }
   });
 
-  it("retries clickElement once on thrown stale_revision error", async () => {
-    const clickMock = vi
-      .fn<(input: ClickInput) => Promise<ActionResult>>()
-      .mockRejectedValueOnce(new Error("DriverError.Tool: stale_revision"))
-      .mockResolvedValueOnce({
-        effect: ActionEffect.Confirmed,
-        route: ActionRoute.Accessibility,
-      });
-
-    const getWindowStateMock = vi.fn(async () =>
-      makeWindowState({
-        elements: [
-          {
-            elementIndex: 0n,
-            role: "AXButton",
-            depth: 1,
-            elementToken: "s3:0",
-            automationId: "submit-btn",
-            label: "Submit",
-          },
-        ],
-      })
-    );
-
-    const adapter = new DriverAdapter(
-      makeMockDriver({
-        click: clickMock,
-        getWindowState: getWindowStateMock,
-      })
-    );
-
-    const res = await adapter.clickElement(1234, 99n, "s1:0", {
-      resolveElementAfterRefresh: (els) => els[0] ?? null,
-    });
-    expect(res.effect).toBe(ActionEffect.Confirmed);
-    expect(clickMock).toHaveBeenCalledTimes(2);
-  });
-
-  it("uses snake_case wire keys for double_click / right_click via callTool", async () => {
-    const callToolMock = vi.fn(async (): Promise<ToolResult> => ({
-      text: "ok",
-      images: [],
-      isError: false,
-      degraded: false,
-      rawJson: "{}",
-    }));
-
-    const adapter = new DriverAdapter(makeMockDriver({ callTool: callToolMock }));
-    await adapter.doubleClickElement(1234, 99n, "s1:7");
-    await adapter.rightClickElement(1234, 99n, "s1:8");
-
-    expect(callToolMock).toHaveBeenNthCalledWith(
-      1,
-      "double_click",
-      JSON.stringify({
-        pid: 1234,
-        window_id: 99,
-        element_token: "s1:7",
-        delivery_mode: "background",
-      })
-    );
-    expect(callToolMock).toHaveBeenNthCalledWith(
-      2,
-      "right_click",
-      JSON.stringify({
-        pid: 1234,
-        window_id: 99,
-        element_token: "s1:8",
-        delivery_mode: "background",
-      })
-    );
-  });
-
-  it("captures screenshot and uses CapturedCoordinates for clickNormalizedPixel", async () => {
-    const pngBuf = await sharp({
-      create: {
-        width: 800,
-        height: 600,
-        channels: 4,
-        background: { r: 255, g: 255, b: 255, alpha: 1 },
-      },
-    })
-      .png()
-      .toBuffer();
-
+  it("uses screenshot-space Coordinates, ClickButton, and count in clickNormalizedPixel", async () => {
+    const pngBuf = await solidPng(800, 600, 255, 255, 255);
     const clickMock = vi.fn(
       async (_input: ClickInput): Promise<ActionResult> => ({
         effect: ActionEffect.Confirmed,
@@ -262,74 +148,163 @@ describe("DriverAdapter", () => {
     const adapter = new DriverAdapter(
       makeMockDriver({
         getWindowState: vi.fn(async () =>
-          makeWindowState({
-            snapshotId: "cap-42",
-            images: [{ mimeType: "image/png", dataBase64: pngBuf.toString("base64") }],
-          })
+          makeWindowState(pngBuf, { snapshotId: "cap-42" })
         ),
         click: clickMock,
       })
     );
 
-    await adapter.clickNormalizedPixel(
-      1234,
-      99n,
-      0.5,
-      0.25,
-      InputDeliveryMode.Background
-    );
+    await adapter.clickNormalizedPixel(1234, 99n, 0.5, 0.25, {
+      deliveryMode: InputDeliveryMode.Background,
+      button: ClickButton.Right,
+      count: 2,
+    });
 
     expect(clickMock).toHaveBeenCalledTimes(1);
-    const pos = clickMock.mock.calls[0]![0].position;
-    expect(pos.tag).toBe(ClickPosition_Tags.CapturedCoordinates);
-    if (pos.tag === ClickPosition_Tags.CapturedCoordinates) {
-      expect(pos.inner).toEqual({ x: 400, y: 150, captureId: "cap-42" });
+    const callArg = clickMock.mock.calls[0]![0];
+    expect(callArg.button).toBe(ClickButton.Right);
+    expect(callArg.count).toBe(2);
+    expect(callArg.deliveryMode).toBe(InputDeliveryMode.Background);
+    expect(callArg.position.tag).toBe(ClickPosition_Tags.Coordinates);
+    if (callArg.position.tag === ClickPosition_Tags.Coordinates) {
+      expect(callArg.position.inner).toEqual({
+        x: 400,
+        y: 150,
+      });
     }
   });
 
-  it("polls waitUntilStableOrExpect until AX hash stabilizes", async () => {
+  it("escalates typeTextAtNormalizedPixel to Foreground when background action shows zero region MAD change", async () => {
+    const staticPng = await solidPng(400, 300, 240, 240, 240);
+    const clickMock = vi.fn(
+      async (_input: ClickInput): Promise<ActionResult> => ({
+        effect: ActionEffect.Confirmed,
+        route: ActionRoute.SyntheticEvents,
+      })
+    );
+    const typeMock = vi.fn(
+      async (): Promise<ToolResult> => ({
+        text: "ok",
+        images: [],
+        isError: false,
+        degraded: false,
+        rawJson: "{}",
+        action: {
+          effect: ActionEffect.Unverifiable,
+          route: ActionRoute.SyntheticEvents,
+        },
+      })
+    );
+
+    const adapter = new DriverAdapter(
+      makeMockDriver({
+        getWindowState: vi.fn(async () =>
+          makeWindowState(staticPng, {
+            screenshotWidth: 400,
+            screenshotHeight: 300,
+          })
+        ),
+        click: clickMock,
+        typeText: typeMock,
+      })
+    );
+
+    await adapter.typeTextAtNormalizedPixel(1234, 99n, 0.5, 0.5, "hello", {
+      deliveryMode: InputDeliveryMode.Background,
+      targetBox: [0.25, 0.25, 0.75, 0.75],
+    });
+
+    expect(clickMock).toHaveBeenCalledTimes(2);
+    expect(clickMock.mock.calls[0]![0].deliveryMode).toBe(
+      InputDeliveryMode.Background
+    );
+    expect(clickMock.mock.calls[1]![0].deliveryMode).toBe(
+      InputDeliveryMode.Foreground
+    );
+    expect(typeMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does NOT escalate typeTextAtNormalizedPixel when target region visibly changed", async () => {
+    const beforePng = await solidPng(400, 300, 240, 240, 240);
+    const afterPng = await solidPng(400, 300, 20, 20, 20);
+    const clickMock = vi.fn(
+      async (): Promise<ActionResult> => ({
+        effect: ActionEffect.Confirmed,
+        route: ActionRoute.SyntheticEvents,
+      })
+    );
+    const typeMock = vi.fn(
+      async (): Promise<ToolResult> => ({
+        text: "ok",
+        images: [],
+        isError: false,
+        degraded: false,
+        rawJson: "{}",
+        action: {
+          effect: ActionEffect.Unverifiable,
+          route: ActionRoute.SyntheticEvents,
+        },
+      })
+    );
+
     const getWindowStateMock = vi
       .fn()
       .mockResolvedValueOnce(
-        makeWindowState({
-          elements: [
-            {
-              elementIndex: 0n,
-              role: "AXButton",
-              depth: 1,
-              elementToken: "s1:0",
-              label: "Loading",
-            },
-          ],
+        makeWindowState(beforePng, {
+          screenshotWidth: 400,
+          screenshotHeight: 300,
         })
       )
-      .mockResolvedValue(
-        makeWindowState({
-          elements: [
-            {
-              elementIndex: 0n,
-              role: "AXButton",
-              depth: 1,
-              elementToken: "s2:0",
-              label: "Ready",
-            },
-          ],
+      .mockResolvedValueOnce(
+        makeWindowState(afterPng, {
+          screenshotWidth: 400,
+          screenshotHeight: 300,
         })
+      );
+
+    const adapter = new DriverAdapter(
+      makeMockDriver({
+        getWindowState: getWindowStateMock,
+        click: clickMock,
+        typeText: typeMock,
+      })
+    );
+
+    await adapter.typeTextAtNormalizedPixel(1234, 99n, 0.5, 0.5, "hello", {
+      deliveryMode: InputDeliveryMode.Background,
+      targetBox: [0.25, 0.25, 0.75, 0.75],
+    });
+
+    expect(clickMock).toHaveBeenCalledTimes(1);
+    expect(typeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("polls waitUntilVisuallyStable until pixel MAD stabilizes", async () => {
+    const frameA = await solidPng(320, 200, 250, 250, 250);
+    const frameB = await solidPng(320, 200, 30, 30, 30);
+
+    const getWindowStateMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        makeWindowState(frameA, { screenshotWidth: 320, screenshotHeight: 200 })
+      )
+      .mockResolvedValue(
+        makeWindowState(frameB, { screenshotWidth: 320, screenshotHeight: 200 })
       );
 
     const adapter = new DriverAdapter(
       makeMockDriver({ getWindowState: getWindowStateMock })
     );
 
-    const snap = await adapter.waitUntilStableOrExpect({
+    const snap = await adapter.waitUntilVisuallyStable({
       pid: 1234,
       windowId: 99n,
-      expect: { axStableMs: 50 },
+      expect: { visualStableMs: 50 },
       pollIntervalMs: 25,
       timeoutMs: 2000,
     });
 
-    expect(snap.elements[0]?.label).toBe("Ready");
+    expect(snap.screenshot_width).toBe(320);
     expect(getWindowStateMock.mock.calls.length).toBeGreaterThanOrEqual(3);
   });
 });

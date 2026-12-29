@@ -1,6 +1,7 @@
 import {
   GroundingActionSchema,
   type GroundingAction,
+  type NormalizedBox,
 } from "../schema/grounding.js";
 import {
   VisualBugTriageSchema,
@@ -15,14 +16,12 @@ export interface VlmClientOptions {
   timeoutMs?: number;
 }
 
-export interface GroundActionInput {
+export interface GroundVisualTargetInput {
   screenshotBuffer: Buffer;
   instruction: string;
-  prunedAxTree: string;
-  validAxIndices: number[];
+  previousPatchBuffer?: Buffer;
+  previousBox?: NormalizedBox | null;
   stepId?: string;
-  expectedRole?: string;
-  roleByAxIndex?: Record<number, string>;
 }
 
 export interface TriageVisualBugInput {
@@ -51,32 +50,25 @@ const GROUNDING_ACTION_RESPONSE_FORMAT: JsonSchemaResponseFormat = {
     name: "GroundingAction",
     strict: true,
     schema: {
-      anyOf: [
-        {
-          type: "object",
-          additionalProperties: false,
-          required: ["strategy", "ax_index", "norm_x", "norm_y", "reasoning"],
-          properties: {
-            strategy: { const: "ax_index" },
-            ax_index: { type: "integer", minimum: 0 },
-            norm_x: { type: "null" },
-            norm_y: { type: "null" },
-            reasoning: { type: "string", minLength: 1 },
-          },
+      type: "object",
+      additionalProperties: false,
+      required: ["norm_x", "norm_y", "target_box", "reasoning"],
+      properties: {
+        norm_x: { type: "number", minimum: 0, maximum: 1 },
+        norm_y: { type: "number", minimum: 0, maximum: 1 },
+        target_box: {
+          anyOf: [
+            { type: "null" },
+            {
+              type: "array",
+              minItems: 4,
+              maxItems: 4,
+              items: { type: "number", minimum: 0, maximum: 1 },
+            },
+          ],
         },
-        {
-          type: "object",
-          additionalProperties: false,
-          required: ["strategy", "ax_index", "norm_x", "norm_y", "reasoning"],
-          properties: {
-            strategy: { const: "pixel" },
-            ax_index: { type: "null" },
-            norm_x: { type: "number", minimum: 0, maximum: 1 },
-            norm_y: { type: "number", minimum: 0, maximum: 1 },
-            reasoning: { type: "string", minLength: 1 },
-          },
-        },
-      ],
+        reasoning: { type: "string", minLength: 1 },
+      },
     },
   },
 };
@@ -151,7 +143,6 @@ const VISUAL_BUG_TRIAGE_RESPONSE_FORMAT: JsonSchemaResponseFormat = {
 export function stripThinkAndExtractJson(raw: string): unknown {
   let cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
 
-  // Strip optional markdown code fences
   const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   if (fenceMatch && fenceMatch[1]) {
     cleaned = fenceMatch[1].trim();
@@ -160,14 +151,15 @@ export function stripThinkAndExtractJson(raw: string): unknown {
   try {
     return JSON.parse(cleaned);
   } catch {
-    // Attempt to extract the first balanced JSON object
     const firstBrace = cleaned.indexOf("{");
     const lastBrace = cleaned.lastIndexOf("}");
     if (firstBrace !== -1 && lastBrace > firstBrace) {
       const candidate = cleaned.slice(firstBrace, lastBrace + 1);
       return JSON.parse(candidate);
     }
-    throw new Error(`Model output did not contain valid JSON: ${cleaned.slice(0, 200)}`);
+    throw new Error(
+      `Model output did not contain valid JSON: ${cleaned.slice(0, 200)}`
+    );
   }
 }
 
@@ -332,29 +324,26 @@ export class VlmClient {
 
     let response = await this.postChatCompletion(baseUrl, baseBody);
 
-    // Graceful fallback if an external / Ollama server rejects response_format or enable_thinking
     if (
       (response.status === 400 || response.status === 422) &&
       responseFormat
     ) {
-      const withoutFormat = {
+      response = await this.postChatCompletion(baseUrl, {
         model,
         temperature: 0.0,
         max_tokens: 512,
         enable_thinking: false,
         messages,
-      };
-      response = await this.postChatCompletion(baseUrl, withoutFormat);
+      });
     }
 
     if (response.status === 400 || response.status === 422) {
-      const minimalBody = {
+      response = await this.postChatCompletion(baseUrl, {
         model,
         temperature: 0.0,
         max_tokens: 512,
         messages,
-      };
-      response = await this.postChatCompletion(baseUrl, minimalBody);
+      });
     }
 
     if (!response.ok) {
@@ -374,44 +363,54 @@ export class VlmClient {
     return content;
   }
 
-  async groundAction(input: GroundActionInput): Promise<GroundingAction> {
+  async groundVisualTarget(
+    input: GroundVisualTargetInput
+  ): Promise<GroundingAction> {
     const { baseUrl, model } = await this.resolveEndpointAndModel();
     const imageB64 = input.screenshotBuffer.toString("base64");
 
-    const hasAxCandidates = input.validAxIndices.length > 0;
     const systemPrompt =
-      "You are a desktop UI grounding specialist. Given a window screenshot, a target instruction, and a numbered pruned accessibility tree, return ONLY valid JSON matching:\n" +
-      '{"strategy":"ax_index"|"pixel","ax_index":number|null,"norm_x":number|null,"norm_y":number|null,"reasoning":string}\n' +
+      "You are a desktop UI visual grounding specialist. Given a window screenshot and a target description, locate the exact UI control visually and return ONLY valid JSON matching:\n" +
+      '{"norm_x":number,"norm_y":number,"target_box":[x1,y1,x2,y2]|null,"reasoning":string}\n' +
       "Rules:\n" +
-      '- Prefer "ax_index" when a matching interactive element appears in the pruned accessibility tree (set norm_x=null and norm_y=null).\n' +
-      '- During self-healing, if the exact old label was renamed, match by semantic intent/description, role, ancestor context (prefer action buttons over list items), and visual appearance.\n' +
-      '- When previous_target specifies ancestors, prefer controls sharing those ancestor roles rather than data items inside AXList or AXTable.\n' +
-      '- Use "pixel" ONLY if no matching element exists in the tree (set ax_index=null, norm_x and norm_y as floats in [0.0, 1.0]).\n' +
-      "- Output strict JSON only, with no extra keys.\n" +
-      (hasAxCandidates
-        ? "Example:\n" +
-          '- AX match: {"strategy":"ax_index","ax_index":2,"norm_x":null,"norm_y":null,"reasoning":"Button labeled \'Save\' at index 2 matches the target instruction."}'
-        : 'Format for pixel fallback when tree is empty: {"strategy":"pixel","ax_index":null,"norm_x":<float_0_to_1>,"norm_y":<float_0_to_1>,"reasoning":"<brief reason>"}');
+      "- norm_x and norm_y MUST be finite floats in [0.0, 1.0] representing the center of the target control relative to the full screenshot.\n" +
+      "- target_box MUST be [x1, y1, x2, y2] = [left, top, right, bottom] in [0.0, 1.0] with x1 < x2 and y1 < y2, or null if uncertain.\n" +
+      "- If a previous reference crop is supplied, locate the equivalent updated control even if its text, color, or position changed.\n" +
+      "- Output strict JSON only, with no extra keys.";
 
-    const userText = [
-      `Target instruction: ${input.instruction}`,
-      `Valid ax_index values: [${input.validAxIndices.join(", ")}]`,
-      "Pruned accessibility tree:",
-      input.prunedAxTree || "(empty)",
-    ].join("\n\n");
+    const userContent: Array<Record<string, unknown>> = [
+      {
+        type: "image_url",
+        image_url: { url: `data:image/png;base64,${imageB64}` },
+      },
+    ];
+
+    if (input.previousPatchBuffer) {
+      userContent.push({
+        type: "image_url",
+        image_url: {
+          url: `data:image/png;base64,${input.previousPatchBuffer.toString("base64")}`,
+        },
+      });
+    }
+
+    const textParts = [`Target instruction: ${input.instruction}`];
+    if (input.previousBox) {
+      textParts.push(
+        `Previous normalized bounding box: [${input.previousBox.join(", ")}]`
+      );
+    }
+    if (input.previousPatchBuffer) {
+      textParts.push(
+        "The second image is the previous visual crop of this control before UI changes. Find the corresponding control in the first image."
+      );
+    }
+
+    userContent.push({ type: "text", text: textParts.join("\n\n") });
 
     const messages: Array<{ role: string; content: unknown }> = [
       { role: "system", content: systemPrompt },
-      {
-        role: "user",
-        content: [
-          {
-            type: "image_url",
-            image_url: { url: `data:image/png;base64,${imageB64}` },
-          },
-          { type: "text", text: userText },
-        ],
-      },
+      { role: "user", content: userContent },
     ];
 
     let lastError: Error | null = null;
@@ -424,45 +423,21 @@ export class VlmClient {
       );
       try {
         const parsedJson = stripThinkAndExtractJson(raw);
-        const action = GroundingActionSchema.parse(parsedJson);
-        if (
-          action.strategy === "ax_index" &&
-          (action.ax_index === null ||
-            !input.validAxIndices.includes(action.ax_index))
-        ) {
-          throw new Error(
-            `ax_index ${String(action.ax_index)} is not in validAxIndices [${input.validAxIndices.join(", ")}]`
-          );
-        }
-        const hasMatchingRoleInTree =
-          Boolean(input.expectedRole) &&
-          Object.values(input.roleByAxIndex ?? {}).includes(input.expectedRole!);
-        if (hasMatchingRoleInTree) {
-          const actualRole =
-            action.strategy === "ax_index" && action.ax_index !== null
-              ? input.roleByAxIndex?.[action.ax_index]
-              : undefined;
-          if (action.strategy === "pixel" || actualRole !== input.expectedRole) {
-            throw new Error(
-              `Matching role '${input.expectedRole}' exists in the pruned AX tree. Return strategy='ax_index' pointing to a '${input.expectedRole}' element (preferring matching previous_target ancestors over AXList/AXTable items).`
-            );
-          }
-        }
-        return action;
+        return GroundingActionSchema.parse(parsedJson);
       } catch (err) {
         lastError = err instanceof Error ? err : new Error(String(err));
         if (attempt === 0) {
           messages.push({ role: "assistant", content: raw });
           messages.push({
             role: "user",
-            content: `Your previous output was invalid: ${lastError.message}. Return ONLY corrected strict JSON.`,
+            content: `Your previous output was invalid: ${lastError.message}. Return ONLY corrected strict JSON matching {"norm_x":float,"norm_y":float,"target_box":[x1,y1,x2,y2]|null,"reasoning":string}.`,
           });
         }
       }
     }
 
     throw new Error(
-      `VLM grounding failed after retry${input.stepId ? ` for step "${input.stepId}"` : ""}: ${lastError?.message}`
+      `VLM visual grounding failed after retry${input.stepId ? ` for step "${input.stepId}"` : ""}: ${lastError?.message}`
     );
   }
 

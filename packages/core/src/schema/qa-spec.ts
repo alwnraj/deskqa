@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { NormalizedBoxSchema } from "./grounding.js";
 
 export const RunModeSchema = z.enum([
   "discover",
@@ -51,35 +52,26 @@ export type StepAction = z.infer<typeof StepActionSchema>;
 export const DeliveryModeSchema = z.enum(["background", "foreground"]);
 export type DeliveryMode = z.infer<typeof DeliveryModeSchema>;
 
-export const StepTargetSchema = z.strictObject({
-  role: z.string().min(1).optional(),
-  title: z.string().optional(),
-  identifier: z.string().min(1).optional(),
-  ancestor_roles: z.array(z.string()).optional(),
-  sibling_index_hint: z.number().int().min(0).optional(),
-  description: z.string().min(1).optional(),
-});
-export type StepTarget = z.infer<typeof StepTargetSchema>;
-
 export const StepExpectSchema = z.strictObject({
-  axStableMs: z.number().int().min(0).optional(),
+  visualStableMs: z.number().int().min(0).optional(),
   timeoutMs: z.number().int().positive().optional(),
   titleContains: z.string().min(1).optional(),
-  elementPresent: StepTargetSchema.optional(),
+  requireVisualChange: z.boolean().optional(),
 });
 export type StepExpect = z.infer<typeof StepExpectSchema>;
 
 export const QaStepSchema = z.strictObject({
   id: z.string().min(1),
   action: StepActionSchema,
-  target: StepTargetSchema.optional(),
+  prompt: z.string().min(1).optional(),
+  hint_box: NormalizedBoxSchema.optional(),
+  match_threshold: z.number().finite().min(0.5).max(1).optional(),
   value: z.string().optional(),
   keys: z.array(z.string().min(1)).optional(),
   key: z.string().min(1).optional(),
   delta_x: z.number().finite().optional(),
   delta_y: z.number().finite().optional(),
   delivery: DeliveryModeSchema.optional(),
-  allowPixelFallback: z.boolean().optional(),
   expect: StepExpectSchema.optional(),
 });
 export type QaStep = z.infer<typeof QaStepSchema>;
@@ -138,7 +130,7 @@ export const QaTestProfileSchema = z.strictObject({
 export type QaTestProfile = z.infer<typeof QaTestProfileSchema>;
 
 export const QaSpecSchema = z.strictObject({
-  version: z.literal(1),
+  version: z.literal(2),
   name: z.string().min(1),
   app: QaAppConfigSchema,
   testProfile: QaTestProfileSchema.optional(),

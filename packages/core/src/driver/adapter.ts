@@ -1,6 +1,7 @@
 import {
   ActionEffect,
   ActionTarget,
+  ClickButton,
   ClickInput,
   ClickPosition,
   CuaDriver,
@@ -20,12 +21,14 @@ import {
   type WindowStateOutput,
 } from "@trycua/cua-driver";
 import sharp from "sharp";
-import { matchFingerprint } from "../cache/fingerprint.js";
+import type { NormalizedBox } from "../schema/grounding.js";
 import type { StepExpect } from "../schema/qa-spec.js";
 import {
-  pruneAxElements,
-  type PrunedAxElement,
-} from "./ax-pruner.js";
+  computeFrameDHash,
+  computeFrameMad,
+  computeRegionMad,
+} from "../vision/frame-diff.js";
+import { normalizeBoxAroundPoint } from "../vision/patch-matcher.js";
 
 export interface PermissionStatus {
   accessibility: boolean;
@@ -33,19 +36,16 @@ export interface PermissionStatus {
   raw?: unknown;
 }
 
-export interface DriverSnapshot {
+export interface VisualSnapshot {
   pid: number;
   window_id: bigint;
   snapshot_id: string | null;
   app_name: string | null;
   window_title: string | null;
-  elements: PrunedAxElement[];
-  ax_hash: string;
-  tree_text: string;
-  tree_markdown: string | null;
-  screenshot_buffer: Buffer | null;
-  screenshot_width: number | null;
-  screenshot_height: number | null;
+  frame_hash: string;
+  screenshot_buffer: Buffer;
+  screenshot_width: number;
+  screenshot_height: number;
   raw_state: WindowStateOutput;
 }
 
@@ -55,78 +55,54 @@ export interface WaitStableOptions {
   expect?: StepExpect;
   timeoutMs?: number;
   pollIntervalMs?: number;
-  requireNonEmptyElements?: boolean;
+  madThreshold?: number;
 }
 
-export interface ElementActionOptions {
+export interface ClickNormalizedOptions {
   deliveryMode?: InputDeliveryMode;
-  previousElement?: PrunedAxElement;
-  resolveElementAfterRefresh?: (
-    elements: PrunedAxElement[]
-  ) => PrunedAxElement | null;
+  button?: ClickButton;
+  count?: number;
+  existingSnap?: VisualSnapshot;
 }
 
-export interface TypeTextOptions {
-  targetElement?: PrunedAxElement;
+export interface TypeTextNormalizedOptions {
   deliveryMode?: InputDeliveryMode;
-  resolveElementAfterRefresh?: (
-    elements: PrunedAxElement[]
-  ) => PrunedAxElement | null;
+  targetBox?: NormalizedBox | null;
+  existingSnap?: VisualSnapshot;
+  changeMadThreshold?: number;
 }
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function isStaleCode(code: unknown): boolean {
-  return code === "stale_element_token" || code === "stale_revision";
-}
-
-export function isStaleTokenError(errOrResult: unknown): boolean {
-  if (!errOrResult || typeof errOrResult !== "object") {
-    return false;
-  }
-  const obj = errOrResult as Record<string, unknown>;
-
-  // ActionResult check
-  if (obj["effect"] === ActionEffect.Refused && obj["error"] && typeof obj["error"] === "object") {
-    const errObj = obj["error"] as Record<string, unknown>;
-    if (isStaleCode(errObj["code"])) {
-      return true;
+export function formatDriverError(err: unknown): string {
+  if (err && typeof err === "object") {
+    const rec = err as {
+      tag?: unknown;
+      message?: unknown;
+      inner?: { errorCode?: unknown; message?: unknown; tool?: unknown };
+    };
+    if (rec.inner && typeof rec.inner === "object") {
+      const code =
+        typeof rec.inner.errorCode === "string" ? rec.inner.errorCode : null;
+      const msg =
+        typeof rec.inner.message === "string" ? rec.inner.message : null;
+      const tool = typeof rec.inner.tool === "string" ? rec.inner.tool : null;
+      const parts = [
+        tool ? `${tool}:` : null,
+        code ? `[${code}]` : null,
+        msg,
+      ].filter(Boolean);
+      if (parts.length > 0) {
+        return parts.join(" ");
+      }
+    }
+    if (typeof rec.message === "string" && rec.message.length > 0) {
+      return rec.message;
     }
   }
-
-  // ToolResult check
-  if (obj["isError"] === true && isStaleCode(obj["errorCode"])) {
-    return true;
-  }
-  if (obj["action"] && isStaleTokenError(obj["action"])) {
-    return true;
-  }
-
-  // DriverError / Error check
-  if (isStaleCode(obj["errorCode"]) || isStaleCode(obj["code"])) {
-    return true;
-  }
-  if (obj["inner"] && typeof obj["inner"] === "object") {
-    const inner = obj["inner"] as Record<string, unknown>;
-    if (isStaleCode(inner["code"])) {
-      return true;
-    }
-    if (
-      typeof inner["reason"] === "string" &&
-      /stale_element_token|stale_revision/i.test(inner["reason"])
-    ) {
-      return true;
-    }
-  }
-  if (
-    typeof obj["message"] === "string" &&
-    /stale_element_token|stale_revision/i.test(obj["message"])
-  ) {
-    return true;
-  }
-  return false;
+  return err instanceof Error ? err.message : String(err);
 }
 
 function isBackgroundUnavailable(result: ToolResult): boolean {
@@ -140,35 +116,6 @@ function isBackgroundUnavailable(result: ToolResult): boolean {
     return true;
   }
   return false;
-}
-
-function defaultResolveElement(
-  elements: PrunedAxElement[],
-  previous?: PrunedAxElement
-): PrunedAxElement | null {
-  if (!previous) {
-    return null;
-  }
-  if (previous.automation_id) {
-    const byId = elements.find((el) => el.automation_id === previous.automation_id);
-    if (byId) {
-      return byId;
-    }
-  }
-  if (previous.label) {
-    const byRoleLabel = elements.find(
-      (el) => el.role === previous.role && el.label === previous.label
-    );
-    if (byRoleLabel) {
-      return byRoleLabel;
-    }
-  }
-  return (
-    elements.find(
-      (el) =>
-        el.role === previous.role && el.sibling_index === previous.sibling_index
-    ) ?? null
-  );
 }
 
 export class DriverAdapter {
@@ -231,7 +178,8 @@ export class DriverAdapter {
         );
       }
       throw new Error(
-        `macOS ${missing.join(" and ")} permission(s) missing for the host process. ` +
+        `macOS host ${missing.join(" and ")} permission(s) missing (required by cua-driver for ` +
+          `CGEventPost input / screen capture; target apps do not need AX trees). ` +
           `Grant permission in System Settings -> Privacy & Security -> ${missing.join(" & ")}:\n` +
           cmds.join("\n")
       );
@@ -304,7 +252,6 @@ export class DriverAdapter {
       }
     }
 
-    // Include modal sheets (layer === 8, e.g. NSSavePanel/NSOpenPanel) if visible
     for (const w of onScreen.windows) {
       if (w.kind === "window_sharing_indicator") {
         continue;
@@ -321,40 +268,47 @@ export class DriverAdapter {
     return combined;
   }
 
-  async getSnapshot(
-    pid: number,
-    windowId: bigint,
-    includeScreenshot = false
-  ): Promise<DriverSnapshot> {
+  async getSnapshot(pid: number, windowId: bigint): Promise<VisualSnapshot> {
     const state = await this.driver.getWindowState(
       GetWindowStateInput.new({
         pid,
         windowId,
-        treeFormat: "elements",
-        includeAccessibilityTree: true,
-        includeScreenshot,
+        includeAccessibilityTree: false,
+        includeScreenshot: true,
         timeoutMs: 2000,
       })
     );
 
-    const pruned = pruneAxElements(state.elements ?? []);
+    const base64 = state.images?.[0]?.dataBase64;
+    if (!base64) {
+      throw new Error(
+        `Missing screenshot image from cua-driver for window ${windowId.toString()}.`
+      );
+    }
+    const screenshotBuffer = Buffer.from(base64, "base64");
 
-    let screenshotBuffer: Buffer | null = null;
-    let screenshotWidth: number | null = state.screenshotWidth ?? null;
-    let screenshotHeight: number | null = state.screenshotHeight ?? null;
-
-    if (includeScreenshot && state.images.length > 0 && state.images[0]?.dataBase64) {
-      screenshotBuffer = Buffer.from(state.images[0].dataBase64, "base64");
-      if (screenshotWidth === null || screenshotHeight === null) {
-        try {
-          const meta = await sharp(screenshotBuffer).metadata();
-          screenshotWidth = meta.width ?? null;
-          screenshotHeight = meta.height ?? null;
-        } catch {
-          // keep null if metadata decode fails
-        }
+    let width = state.screenshotWidth ?? 0;
+    let height = state.screenshotHeight ?? 0;
+    if (width <= 0 || height <= 0) {
+      try {
+        const meta = await sharp(screenshotBuffer).metadata();
+        width = meta.width ?? 0;
+        height = meta.height ?? 0;
+      } catch {
+        // fallback below
       }
     }
+    if (width <= 0 || height <= 0) {
+      width = state.windowBounds?.width ?? 0;
+      height = state.windowBounds?.height ?? 0;
+    }
+    if (width <= 0 || height <= 0) {
+      throw new Error(
+        `Unable to determine screenshot dimensions for window ${windowId.toString()}.`
+      );
+    }
+
+    const frameHash = await computeFrameDHash(screenshotBuffer);
 
     return {
       pid: state.pid,
@@ -362,137 +316,12 @@ export class DriverAdapter {
       snapshot_id: state.snapshotId ?? null,
       app_name: state.appName ?? null,
       window_title: state.windowTitle ?? null,
-      elements: pruned.elements,
-      ax_hash: pruned.ax_hash,
-      tree_text: pruned.tree_text,
-      tree_markdown: state.treeMarkdown ?? null,
+      frame_hash: frameHash,
       screenshot_buffer: screenshotBuffer,
-      screenshot_width: screenshotWidth,
-      screenshot_height: screenshotHeight,
+      screenshot_width: width,
+      screenshot_height: height,
       raw_state: state,
     };
-  }
-
-  private async resolveFreshToken(
-    pid: number,
-    windowId: bigint,
-    options?: ElementActionOptions
-  ): Promise<string | null> {
-    const fresh = await this.getSnapshot(pid, windowId, false);
-    const resolved = options?.resolveElementAfterRefresh
-      ? options.resolveElementAfterRefresh(fresh.elements)
-      : defaultResolveElement(fresh.elements, options?.previousElement);
-    return resolved?.element_token ?? null;
-  }
-
-  async clickElement(
-    pid: number,
-    windowId: bigint,
-    elementToken: string,
-    options?: ElementActionOptions
-  ): Promise<ActionResult> {
-    const deliveryMode = options?.deliveryMode ?? InputDeliveryMode.Background;
-
-    const invoke = async (token: string): Promise<ActionResult> =>
-      this.driver.click(
-        ClickInput.new({
-          target: ActionTarget.Window.new({ pid, windowId }),
-          position: ClickPosition.Element.new({ elementToken: token }),
-          deliveryMode,
-        })
-      );
-
-    try {
-      const result = await invoke(elementToken);
-      if (isStaleTokenError(result)) {
-        const refreshedToken = await this.resolveFreshToken(pid, windowId, options);
-        if (refreshedToken) {
-          return await invoke(refreshedToken);
-        }
-      }
-      return result;
-    } catch (err) {
-      if (isStaleTokenError(err)) {
-        const refreshedToken = await this.resolveFreshToken(pid, windowId, options);
-        if (refreshedToken) {
-          return await invoke(refreshedToken);
-        }
-      }
-      throw err;
-    }
-  }
-
-  private async callPointerElementTool(
-    toolName: "double_click" | "right_click",
-    pid: number,
-    windowId: bigint,
-    elementToken: string,
-    options?: ElementActionOptions
-  ): Promise<ToolResult> {
-    const deliveryModeStr =
-      options?.deliveryMode === InputDeliveryMode.Foreground
-        ? "foreground"
-        : "background";
-
-    const invoke = async (token: string): Promise<ToolResult> =>
-      this.driver.callTool(
-        toolName,
-        JSON.stringify({
-          pid,
-          window_id: Number(windowId),
-          element_token: token,
-          delivery_mode: deliveryModeStr,
-        })
-      );
-
-    try {
-      const res = await invoke(elementToken);
-      if (isStaleTokenError(res)) {
-        const refreshedToken = await this.resolveFreshToken(pid, windowId, options);
-        if (refreshedToken) {
-          return await invoke(refreshedToken);
-        }
-      }
-      return res;
-    } catch (err) {
-      if (isStaleTokenError(err)) {
-        const refreshedToken = await this.resolveFreshToken(pid, windowId, options);
-        if (refreshedToken) {
-          return await invoke(refreshedToken);
-        }
-      }
-      throw err;
-    }
-  }
-
-  async doubleClickElement(
-    pid: number,
-    windowId: bigint,
-    elementToken: string,
-    options?: ElementActionOptions
-  ): Promise<ToolResult> {
-    return this.callPointerElementTool(
-      "double_click",
-      pid,
-      windowId,
-      elementToken,
-      options
-    );
-  }
-
-  async rightClickElement(
-    pid: number,
-    windowId: bigint,
-    elementToken: string,
-    options?: ElementActionOptions
-  ): Promise<ToolResult> {
-    return this.callPointerElementTool(
-      "right_click",
-      pid,
-      windowId,
-      elementToken,
-      options
-    );
   }
 
   async clickNormalizedPixel(
@@ -500,61 +329,43 @@ export class DriverAdapter {
     windowId: bigint,
     normX: number,
     normY: number,
-    deliveryMode: InputDeliveryMode = InputDeliveryMode.Background
+    options?: ClickNormalizedOptions
   ): Promise<ActionResult> {
-    const snap = await this.getSnapshot(pid, windowId, true);
-    let width = snap.screenshot_width;
-    let height = snap.screenshot_height;
+    const snap = options?.existingSnap ?? (await this.getSnapshot(pid, windowId));
+    const clampedX = Math.min(1, Math.max(0, normX));
+    const clampedY = Math.min(1, Math.max(0, normY));
+    const x = Math.round(clampedX * snap.screenshot_width);
+    const y = Math.round(clampedY * snap.screenshot_height);
 
-    if ((width === null || height === null) && snap.screenshot_buffer) {
-      const meta = await sharp(snap.screenshot_buffer).metadata();
-      width = meta.width ?? null;
-      height = meta.height ?? null;
-    }
-    if (width === null || height === null) {
-      width = snap.raw_state.windowBounds?.width ?? 0;
-      height = snap.raw_state.windowBounds?.height ?? 0;
-    }
-    if (width <= 0 || height <= 0) {
-      throw new Error(
-        `Cannot compute pixel coordinates: missing screenshot dimensions for window ${windowId.toString()}.`
-      );
-    }
-
-    const x = Math.round(normX * width);
-    const y = Math.round(normY * height);
-
-    const position = snap.snapshot_id
-      ? ClickPosition.CapturedCoordinates.new({
-          x,
-          y,
-          captureId: snap.snapshot_id,
-        })
-      : ClickPosition.Coordinates.new({ x, y });
+    const position = ClickPosition.Coordinates.new({ x, y });
 
     return this.driver.click(
       ClickInput.new({
         target: ActionTarget.Window.new({ pid, windowId }),
         position,
-        deliveryMode,
+        deliveryMode: options?.deliveryMode ?? InputDeliveryMode.Background,
+        button: options?.button ?? ClickButton.Left,
+        count: options?.count ?? 1,
       })
     );
   }
 
-  async typeText(
+  async typeTextAtNormalizedPixel(
     pid: number,
     windowId: bigint,
+    normX: number,
+    normY: number,
     text: string,
-    options?: TypeTextOptions
+    options?: TypeTextNormalizedOptions
   ): Promise<ToolResult> {
-    const targetEl = options?.targetElement;
-    if (targetEl?.element_token) {
-      await this.clickElement(pid, windowId, targetEl.element_token, {
-        deliveryMode: options?.deliveryMode ?? InputDeliveryMode.Background,
-        previousElement: targetEl,
-        resolveElementAfterRefresh: options?.resolveElementAfterRefresh,
-      });
-    }
+    const beforeSnap =
+      options?.existingSnap ?? (await this.getSnapshot(pid, windowId));
+    const deliveryMode = options?.deliveryMode ?? InputDeliveryMode.Background;
+
+    await this.clickNormalizedPixel(pid, windowId, normX, normY, {
+      deliveryMode,
+      existingSnap: beforeSnap,
+    });
 
     const result = await this.driver.typeText(
       TypeTextInput.new({
@@ -568,49 +379,39 @@ export class DriverAdapter {
       result.action?.effect === ActionEffect.Unverifiable ||
       result.action?.effect === ActionEffect.SuspectedNoop;
 
-    if (!unconfirmed || !targetEl) {
+    if (!unconfirmed || deliveryMode === InputDeliveryMode.Foreground) {
       return result;
     }
 
-    // Verify whether value already took effect before escalating to Foreground
-    const afterSnap = await this.getSnapshot(pid, windowId, false);
-    const updatedEl = defaultResolveElement(afterSnap.elements, targetEl);
-    if (updatedEl?.value && updatedEl.value.includes(text)) {
+    const afterSnap = await this.getSnapshot(pid, windowId);
+    const localBox = normalizeBoxAroundPoint(
+      normX,
+      normY,
+      beforeSnap.screenshot_width,
+      beforeSnap.screenshot_height,
+      options?.targetBox
+    );
+    const [localMad, frameMad] = await Promise.all([
+      computeRegionMad(
+        beforeSnap.screenshot_buffer,
+        afterSnap.screenshot_buffer,
+        localBox
+      ),
+      computeFrameMad(
+        beforeSnap.screenshot_buffer,
+        afterSnap.screenshot_buffer
+      ),
+    ]);
+    const threshold = options?.changeMadThreshold ?? 0.5;
+    if (localMad >= threshold || frameMad >= 0.15) {
       return result;
     }
 
-    // Escalate focus to Foreground and retry typing
-    if (updatedEl?.element_token) {
-      await this.clickElement(pid, windowId, updatedEl.element_token, {
-        deliveryMode: InputDeliveryMode.Foreground,
-        previousElement: updatedEl,
-      });
-    } else if (targetEl.frame && afterSnap.raw_state.windowBounds) {
-      const bounds = afterSnap.raw_state.windowBounds;
-      if (bounds.width > 0 && bounds.height > 0) {
-        const normX = Math.min(
-          1,
-          Math.max(
-            0,
-            (targetEl.frame.x - bounds.x + targetEl.frame.w / 2) / bounds.width
-          )
-        );
-        const normY = Math.min(
-          1,
-          Math.max(
-            0,
-            (targetEl.frame.y - bounds.y + targetEl.frame.h / 2) / bounds.height
-          )
-        );
-        await this.clickNormalizedPixel(
-          pid,
-          windowId,
-          normX,
-          normY,
-          InputDeliveryMode.Foreground
-        );
-      }
-    }
+    // No visible change in the target region — escalate focus once to Foreground.
+    await this.clickNormalizedPixel(pid, windowId, normX, normY, {
+      deliveryMode: InputDeliveryMode.Foreground,
+      existingSnap: afterSnap,
+    });
 
     return this.driver.typeText(
       TypeTextInput.new({
@@ -666,7 +467,7 @@ export class DriverAdapter {
     );
   }
 
-  private satisfiesExpect(snap: DriverSnapshot, expect?: StepExpect): boolean {
+  private satisfiesExpect(snap: VisualSnapshot, expect?: StepExpect): boolean {
     if (!expect) {
       return true;
     }
@@ -676,68 +477,61 @@ export class DriverAdapter {
     ) {
       return false;
     }
-    if (expect.elementPresent) {
-      const fp = {
-        identifier: expect.elementPresent.identifier,
-        role: expect.elementPresent.role ?? "AXButton",
-        title: expect.elementPresent.title,
-        ancestor_roles: expect.elementPresent.ancestor_roles ?? [],
-        sibling_index_hint: expect.elementPresent.sibling_index_hint,
-      };
-      const match = matchFingerprint(fp, snap.elements);
-      if (!match.matched) {
-        return false;
-      }
-    }
     return true;
   }
 
-  async waitUntilStableOrExpect(
+  async waitUntilVisuallyStable(
     options: WaitStableOptions
-  ): Promise<DriverSnapshot> {
+  ): Promise<VisualSnapshot> {
     const pollIntervalMs = options.pollIntervalMs ?? 150;
-    const stableRequiredMs = options.expect?.axStableMs ?? 300;
+    const stableRequiredMs = options.expect?.visualStableMs ?? 300;
     const requiredSamples = stableRequiredMs === 0 ? 1 : 2;
-    const requireNonEmpty = options.requireNonEmptyElements ?? false;
+    const madThreshold = options.madThreshold ?? 1.2;
     const timeoutMs =
       options.timeoutMs ?? options.expect?.timeoutMs ?? 10000;
     const deadline = Date.now() + timeoutMs;
 
-    let lastHash: string | null = null;
+    let previousSnap: VisualSnapshot | null = null;
     let stableSince = 0;
-    let consecutiveSame = 0;
-    let latestSnap: DriverSnapshot | null = null;
+    let consecutiveStable = 0;
 
     while (true) {
-      latestSnap = await this.getSnapshot(options.pid, options.windowId, false);
+      const currentSnap = await this.getSnapshot(options.pid, options.windowId);
       const now = Date.now();
-      const expectOk = this.satisfiesExpect(latestSnap, options.expect);
-      const elementsReady = !requireNonEmpty || latestSnap.elements.length > 0;
+      const expectOk = this.satisfiesExpect(currentSnap, options.expect);
 
-      if (elementsReady && latestSnap.ax_hash === lastHash) {
-        consecutiveSame += 1;
-      } else {
-        lastHash = elementsReady ? latestSnap.ax_hash : null;
+      if (previousSnap === null) {
         stableSince = now;
-        consecutiveSame = elementsReady ? 1 : 0;
+        consecutiveStable = 1;
+      } else {
+        const mad = await computeFrameMad(
+          previousSnap.screenshot_buffer,
+          currentSnap.screenshot_buffer
+        );
+        if (mad <= madThreshold) {
+          consecutiveStable += 1;
+        } else {
+          stableSince = now;
+          consecutiveStable = 1;
+        }
       }
 
+      previousSnap = currentSnap;
       const stableElapsed = now - stableSince;
       if (
         expectOk &&
-        elementsReady &&
-        consecutiveSame >= requiredSamples &&
+        consecutiveStable >= requiredSamples &&
         stableElapsed >= stableRequiredMs
       ) {
-        return latestSnap;
+        return currentSnap;
       }
 
       if (now >= deadline) {
-        if (expectOk && elementsReady && stableRequiredMs === 0) {
-          return latestSnap;
+        if (expectOk && stableRequiredMs === 0) {
+          return currentSnap;
         }
         throw new Error(
-          `Timed out after ${timeoutMs}ms waiting for window ${options.windowId.toString()} to stabilize` +
+          `Timed out after ${timeoutMs}ms waiting for window ${options.windowId.toString()} to stabilize visually` +
             (options.expect?.titleContains
               ? ` (titleContains="${options.expect.titleContains}")`
               : "")
